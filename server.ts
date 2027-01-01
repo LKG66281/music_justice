@@ -18,6 +18,8 @@ import {
   fetchRecommendationCandidates,
   resolveFullAudioCandidates,
   searchFullMusicEcosystem,
+  searchSoundCloudTracksPaged,
+  searchYouTubeTracksPaged,
 } from './server/kova/music-backend.ts';
 import {
   cleanTrackTitleForSearch,
@@ -54,6 +56,10 @@ import {
   sanitizeUpdateUrl,
   type ClientConfigUpdateUrls,
 } from './shared/versionGate.ts';
+import {
+  dedupeTracksBySongIdentity,
+  sortTracksByProviderPriority,
+} from './shared/songDedupe.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -940,8 +946,38 @@ async function createServer() {
         return;
       }
 
-      const fetchLimit = Math.min(48, Math.max(limit * page, 24));
-      const eco = await searchFullMusicEcosystem(q, fetchLimit, 'all');
+      if (provider === 'youtube' && type === 'tracks') {
+        const ytPaged = await searchYouTubeTracksPaged(q, page, limit);
+        const mapped = ytPaged.tracks.map(kovaTrackToJusticeTrack);
+        rememberAdapterTracks(mapped);
+        res.json({
+          providerId: 'youtube',
+          items: mapped,
+          total: ytPaged.total,
+          page: ytPaged.page,
+          hasMore: ytPaged.hasMore,
+          sourceCounts: { youtube: ytPaged.total },
+        });
+        return;
+      }
+
+      if (provider === 'soundcloud' && type === 'tracks') {
+        const scPaged = await searchSoundCloudTracksPaged(q, page, limit);
+        const mapped = scPaged.tracks.map(kovaTrackToJusticeTrack);
+        rememberAdapterTracks(mapped);
+        res.json({
+          providerId: 'soundcloud',
+          items: mapped,
+          total: scPaged.total,
+          page: scPaged.page,
+          hasMore: scPaged.hasMore,
+          sourceCounts: { soundcloud: scPaged.total },
+        });
+        return;
+      }
+
+      const fetchLimit = Math.min(60, Math.max(limit * page + 12, 48));
+      const eco = await searchFullMusicEcosystem(q, fetchLimit, 'all', { provider });
 
       if (type === 'artists') {
         const artists = (eco.artists || []).map(kovaArtistToJusticeArtist);
@@ -957,21 +993,31 @@ async function createServer() {
         return;
       }
 
-      let mapped = (eco.tracks || []).map(kovaTrackToJusticeTrack);
+      let mapped = dedupeTracksBySongIdentity((eco.tracks || []).map(kovaTrackToJusticeTrack));
       rememberAdapterTracks(mapped);
 
-      if (provider !== 'all' && provider !== 'kova') {
-        const filtered = mapped.filter((t) => t.providerId === provider || (provider === 'youtube' && Boolean(t.youtubeVideoId)));
-        if (filtered.length > 0) mapped = filtered;
+      const allCounts: Record<string, number> = {};
+      for (const t of mapped) {
+        allCounts[t.providerId] = (allCounts[t.providerId] || 0) + 1;
       }
 
-      const sourceCounts: Record<string, number> = {};
-      for (const t of mapped) {
-        sourceCounts[t.providerId] = (sourceCounts[t.providerId] || 0) + 1;
+      if (provider !== 'all' && provider !== 'kova') {
+        mapped = mapped.filter(
+          (t) =>
+            t.providerId === provider ||
+            (provider === 'youtube' && Boolean(t.youtubeVideoId)),
+        );
+      } else {
+        mapped = sortTracksByProviderPriority(mapped, 'all');
       }
+
+      const sourceCounts: Record<string, number> =
+        provider !== 'all' && provider !== 'kova'
+          ? { [provider]: mapped.length }
+          : allCounts;
 
       const paged = paginateSlice(mapped, page, limit);
-      res.json({ providerId: provider === 'all' ? 'kova' : provider, ...paged, sourceCounts });
+      res.json({ providerId: provider === 'all' ? 'all' : provider, ...paged, sourceCounts });
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to search KOVA music catalog.',

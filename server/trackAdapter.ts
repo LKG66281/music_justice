@@ -82,12 +82,15 @@ export function pickAccentForTrack(seed: string): string {
 
 export function detectProviderIdFromKovaTrack(track: KovaTrack): string {
   const idLower = (track.id || '').toLowerCase();
-  if (idLower.startsWith('saavn') || idLower.startsWith('jiosaavn')) return 'jiosaavn';
+  if (idLower.startsWith('js-') || idLower.startsWith('saavn') || idLower.startsWith('jiosaavn')) return 'jiosaavn';
   if (idLower.startsWith('audius')) return 'audius';
   if (idLower.startsWith('archive')) return 'archive';
-  if (idLower.startsWith('dz_') || idLower.startsWith('deezer')) return 'deezer';
-  if (idLower.startsWith('it_') || idLower.startsWith('itunes')) return 'itunes';
-  if (idLower.startsWith('yt_') || idLower.startsWith('youtube')) return 'youtube';
+  if (idLower.startsWith('jamendo')) return 'jamendo';
+  if (idLower.startsWith('sc_') || idLower.startsWith('sc-') || idLower.startsWith('soundcloud')) return 'soundcloud';
+  if (idLower.startsWith('bk-dz-') || idLower.startsWith('dz_') || idLower.startsWith('deezer')) return 'deezer';
+  if (idLower.startsWith('bk-it-') || idLower.startsWith('it_') || idLower.startsWith('itunes')) return 'itunes';
+  if (idLower.startsWith('yt_') || idLower.startsWith('ytm-') || idLower.startsWith('youtube')) return 'youtube';
+  if (track.source === 'soundcloud') return 'soundcloud';
   if (track.source === 'youtube' || track.youtubeVideoId) return 'youtube';
   if (track.source === 'spotify') return 'kova';
   return 'kova';
@@ -120,32 +123,42 @@ export function kovaTrackToJusticeTrack(track: KovaTrack): JusticeTrack {
   let streamUrl: string | undefined;
   let attribution = 'Powered by KOVA multi-source engine';
 
-  if (hasDirectHttps) {
-    availability = 'full';
-    streamUrl = proxyAudioUrl(directCandidate);
-    attribution = providerId === 'jiosaavn' ? 'Full stream via KOVA · JioSaavn' : 'Full stream via KOVA';
-  } else if (isYtEmbed && track.youtubeVideoId) {
-    availability = 'embed_only';
-    streamUrl = `https://www.youtube.com/embed/${track.youtubeVideoId}`;
-    attribution = 'Music via KOVA · YouTube';
-  } else if (hasRawStreamHttps && !rawStream.includes('/audio-proxy')) {
-    // Deezer/iTunes previews are ~30s, so mark full-length resolver route in PlayerContext
-    availability = providerId === 'audius' || providerId === 'jiosaavn' || providerId === 'archive' ? 'full' : 'full';
-    streamUrl = proxyAudioUrl(rawStream);
-    attribution =
-      providerId === 'audius'
-        ? 'Full stream via KOVA · Audius'
-        : providerId === 'archive'
-        ? 'Full stream via KOVA · Archive.org'
-        : 'Stream via KOVA · Auto-resolves full audio';
-  } else if (rawStream.startsWith('/api/')) {
-    availability = 'full';
-    streamUrl = rawStream;
-  } else {
-    // No pre-bound stream URL yet: mark as 'full' so PlayerContext resolves via /api/full-audio on play!
-    availability = 'full';
-    streamUrl = '';
-  }
+    if (hasDirectHttps) {
+      availability = 'full';
+      streamUrl = proxyAudioUrl(directCandidate);
+      attribution =
+        providerId === 'jiosaavn'
+          ? 'Full stream via KOVA · JioSaavn'
+          : providerId === 'soundcloud'
+          ? 'Full stream via KOVA · SoundCloud'
+          : 'Full stream via KOVA';
+    } else if (isYtEmbed && track.youtubeVideoId) {
+      availability = 'embed_only';
+      streamUrl = `https://www.youtube.com/embed/${track.youtubeVideoId}`;
+      attribution = 'Music via KOVA · YouTube';
+    } else if (hasRawStreamHttps && !rawStream.includes('/audio-proxy')) {
+      // Deezer/iTunes previews are ~30s, so mark full-length resolver route in PlayerContext
+      availability = providerId === 'audius' || providerId === 'jiosaavn' || providerId === 'archive' || providerId === 'soundcloud' ? 'full' : 'full';
+      streamUrl = proxyAudioUrl(rawStream);
+      attribution =
+        providerId === 'audius'
+          ? 'Full stream via KOVA · Audius'
+          : providerId === 'archive'
+          ? 'Full stream via KOVA · Archive.org'
+          : providerId === 'soundcloud'
+          ? 'Full stream via KOVA · SoundCloud'
+          : 'Stream via KOVA · Auto-resolves full audio';
+    } else if (rawStream.startsWith('/api/')) {
+      availability = 'full';
+      streamUrl = rawStream;
+    } else {
+      // No pre-bound stream URL yet: mark as 'full' so PlayerContext resolves via /api/full-audio on play!
+      availability = 'full';
+      streamUrl = '';
+      if (providerId === 'soundcloud') {
+        attribution = 'Music via KOVA · SoundCloud';
+      }
+    }
 
   const titleLower = (track.title || '').toLowerCase();
   const isRemix = /\b(remix|flip|mashup|edit|rework|slowed|reverb|lofi|lo-fi)\b/.test(titleLower);
@@ -154,7 +167,7 @@ export function kovaTrackToJusticeTrack(track: KovaTrack): JusticeTrack {
     : `${providerId}_${hashSeed(`${track.title}|${track.artist}`).toString(36)}`;
   const providerTrackId = (
     track.youtubeVideoId ||
-    safeId.replace(/^(jiosaavn|saavn|audius|archive|deezer|dz|itunes|it|youtube|yt)_/i, '') ||
+    safeId.replace(/^(jiosaavn|saavn|audius|archive|jamendo|soundcloud|sc|deezer|dz|itunes|it|youtube|ytm|yt)[_-]/i, '') ||
     safeId
   ).slice(0, 160);
 
@@ -164,7 +177,7 @@ export function kovaTrackToJusticeTrack(track: KovaTrack): JusticeTrack {
     providerTrackId,
     title: (track.title || 'Untitled').trim(),
     artist: (track.artist || 'Unknown Artist').trim(),
-    album: (track.album || 'Single').trim(),
+    album: (track.album || (providerId === 'soundcloud' ? 'SoundCloud' : 'Single')).trim(),
     artworkUrl: isAbsoluteArtworkUrl(track.coverUrl) ? track.coverUrl : undefined,
     durationSec: Number.isFinite(track.durationSec) && track.durationSec > 0 ? Math.round(track.durationSec) : 0,
     genre: track.genre || undefined,
@@ -177,6 +190,7 @@ export function kovaTrackToJusticeTrack(track: KovaTrack): JusticeTrack {
     isLive: false,
     bitrateKbps: track.bitrateKbps || (track.codec === 'FLAC' ? 1411 : 320),
     isRemix,
+    tags: Array.isArray(track.tags) && track.tags.length > 0 ? track.tags : undefined,
     licenseInfo: isYtEmbed
       ? 'Official embedded YouTube Music player'
       : `KOVA ${track.codec || 'AAC'} · ${track.bitrateKbps || 320} kbps`,

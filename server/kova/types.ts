@@ -1,5 +1,5 @@
 export type AudioCodec = 'FLAC' | 'ALAC' | 'WAV' | 'AIFF' | 'DSD64' | 'DSD128' | 'MP3' | 'AAC' | 'OPUS';
-export type TrackSource = 'backend' | 'vault' | 'local' | 'spotify' | 'youtube' | 'external';
+export type TrackSource = 'backend' | 'vault' | 'local' | 'spotify' | 'youtube' | 'soundcloud' | 'external';
 export type QualityMode = 'original' | 'lossless_16' | 'high_320' | 'data_saver';
 export type ThemeMode = 'dark' | 'light';
 export type MoodThemeId =
@@ -120,6 +120,7 @@ export interface Track {
   addedAt: string;
   lrcText?: string;
   matchVersion?: number;
+  tags?: string[];
 }
 
 export interface ArtistProfile {
@@ -130,7 +131,7 @@ export interface ArtistProfile {
   monthlyLabel?: string;
   fansCount?: number;
   albumCount?: number;
-  source: 'spotify' | 'youtube_music' | 'deezer' | 'itunes';
+  source: 'spotify' | 'youtube_music' | 'soundcloud' | 'deezer' | 'itunes';
   externalUrl?: string;
   topTracks?: Track[];
 }

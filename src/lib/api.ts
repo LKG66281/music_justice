@@ -9,7 +9,17 @@ import {
   getCachedYouTubeTrack,
 } from './youtubeMusicCache';
 
-export type CatalogueProviderFilter = 'all' | 'audius' | 'jamendo' | 'youtube' | 'archive' | 'radio';
+export type CatalogueProviderFilter =
+  | 'all'
+  | 'youtube'
+  | 'soundcloud'
+  | 'jiosaavn'
+  | 'deezer'
+  | 'itunes'
+  | 'audius'
+  | 'jamendo'
+  | 'archive'
+  | 'radio';
 
 export interface HealthResponse {
   ok: boolean;

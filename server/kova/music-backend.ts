@@ -20,8 +20,14 @@ import {
   rankSearchAlbums,
   rankSearchArtists,
   rankSearchTracks,
+  scoreSongSearchRelevance,
   type SearchMode,
 } from './search-engine';
+import {
+  dedupeTracksBySongIdentity,
+  getProviderPriority,
+  sortTracksByProviderPriority,
+} from '../../shared/songDedupe';
 import type {
   ArtistPageData,
   ArtistProfile,
@@ -2411,7 +2417,12 @@ export interface SoundCloudTrackRaw {
   duration?: number;
   full_duration?: number;
   policy?: string;
-  user?: { username?: string; verified?: boolean };
+  artwork_url?: string | null;
+  genre?: string | null;
+  tag_list?: string | null;
+  permalink_url?: string | null;
+  description?: string | null;
+  user?: { username?: string; verified?: boolean; avatar_url?: string | null };
   media?: { transcodings?: SoundCloudTranscodingRaw[] };
 }
 
@@ -3369,70 +3380,312 @@ async function fetchSpotifyPathfinderPlaylistRealTracks(playlistId: string, limi
   }
 }
 
-async function scrapeYouTubeMusicTracks(query: string, limit = 10): Promise<Track[]> {
+const youtubeSearchPoolCache = new Map<string, { expiresAt: number; tracks: Track[]; fetchedPages: Set<number> }>();
+const soundCloudSearchPoolCache = new Map<string, { expiresAt: number; tracks: Track[]; total: number; hasMore: boolean }>();
+
+function parseSoundCloudTags(tagList?: string | null, genre?: string | null): string[] | undefined {
+  const tags = new Set<string>();
+  if (genre && genre.trim()) tags.add(genre.trim().toLowerCase());
+  if (tagList && tagList.trim()) {
+    const matches = tagList.match(/"[^"]+"|\S+/g) || [];
+    for (const m of matches) {
+      const cleaned = m.replace(/^"|"$/g, '').trim().toLowerCase();
+      if (cleaned && cleaned.length <= 40) tags.add(cleaned);
+    }
+  }
+  return tags.size > 0 ? Array.from(tags).slice(0, 12) : undefined;
+}
+
+export async function searchSoundCloudTracks(
+  query: string,
+  limit = 16,
+  offset = 0,
+): Promise<{ tracks: Track[]; hasMore: boolean }> {
+  const q = cleanSpaces(query);
+  if (!q) return { tracks: [], hasMore: false };
+  const hostUrl = 'https://api-v2.soundcloud.com';
+  if (isUpstreamHostCoolingDown(hostUrl)) return { tracks: [], hasMore: false };
+
+  const safeLimit = Math.max(1, Math.min(40, limit));
+  const safeOffset = Math.max(0, Math.floor(offset));
+  const cacheKey = `${q.toLowerCase()}::${safeLimit}::${safeOffset}`;
+  const cached = soundCloudSearchPoolCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { tracks: cached.tracks, hasMore: cached.hasMore };
+  }
+
+  let clientId = await fetchSoundCloudClientId(false);
+  if (!clientId) return { tracks: [], hasMore: false };
+
+  const runSearch = (cid: string) =>
+    fetchJsonWithStatus<{ collection?: SoundCloudTrackRaw[]; next_href?: string | null }>(
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${encodeURIComponent(cid)}&limit=${safeLimit}&offset=${safeOffset}`,
+      4200,
+      { noStore: true },
+    );
+
+  let searchRes = await runSearch(clientId);
+  if (searchRes.outcome === 'http_error' && (searchRes.status === 401 || searchRes.status === 403)) {
+    cachedSoundCloudClientId = null;
+    clientId = await fetchSoundCloudClientId(true);
+    if (!clientId) return { tracks: [], hasMore: false };
+    searchRes = await runSearch(clientId);
+  }
+  if (searchRes.outcome !== 'ok') {
+    if (isRetryableMirrorFailure(searchRes.outcome, searchRes.status)) {
+      recordUpstreamHostFailure(hostUrl, searchRes.status, searchRes.error);
+    }
+    return { tracks: [], hasMore: false };
+  }
+
+  const rawItems = Array.isArray(searchRes.data?.collection) ? searchRes.data.collection : [];
+  const tracks: Track[] = [];
+  const seen = new Set<string>();
+
+  for (const item of rawItems) {
+    const idRaw = item?.id !== undefined ? String(item.id).trim() : '';
+    const title = cleanSpaces(item?.title || '');
+    if (!idRaw || !title) continue;
+    const policy = (item?.policy || '').trim().toUpperCase();
+    if (policy === 'SNIP' || policy === 'BLOCK') continue;
+    const durMs = Number(item?.full_duration ?? item?.duration ?? 0);
+    const durationSec = Number.isFinite(durMs) && durMs > 0 ? Math.round(durMs / 1000) : 0;
+    if (durationSec > 0 && durationSec < 60) continue;
+
+    const id = `sc-${idRaw}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const artist = cleanSpaces(item?.user?.username || 'SoundCloud Artist');
+    const rawArt = (item?.artwork_url || item?.user?.avatar_url || '').trim();
+    const coverUrl = rawArt
+      ? rawArt.replace('-large.', '-t500x500.')
+      : pickCoverForSeed(`sc:${idRaw}:${title}`).coverUrl;
+    const seed = `sc:${idRaw}:${title}`;
+    const hash = deterministicHash(seed);
+    const spec = CODEC_POOL[hash % CODEC_POOL.length];
+    const fallback = pickCoverForSeed(seed);
+    const tags = parseSoundCloudTags(item?.tag_list, item?.genre);
+
+    tracks.push({
+      id,
+      title,
+      artist,
+      album: 'SoundCloud',
+      year: new Date().getFullYear(),
+      durationSec: durationSec || 210,
+      codec: 'MP3',
+      bitDepth: 16,
+      sampleRateKhz: 44.1,
+      bitrateKbps: 128,
+      fileSizeBytes: Math.round(((128 * 1000) / 8) * (durationSec || 210)),
+      coverUrl,
+      source: 'soundcloud',
+      genre: cleanSpaces(item?.genre || '') || 'SoundCloud',
+      bpm: 90 + (hash % 45),
+      externalUrl: item?.permalink_url || undefined,
+      synthPreset: fallback.preset,
+      liked: false,
+      offlineCached: false,
+      addedAt: new Date().toISOString(),
+      tags,
+      matchVersion: spec.bitDepth,
+    });
+  }
+
+  const hasMore = Boolean(searchRes.data?.next_href) && rawItems.length > 0;
+  if (tracks.length > 0) {
+    soundCloudSearchPoolCache.set(cacheKey, {
+      expiresAt: Date.now() + 1000 * 60 * 4,
+      tracks,
+      total: safeOffset + tracks.length,
+      hasMore,
+    });
+    if (soundCloudSearchPoolCache.size > 100) {
+      const firstKey = soundCloudSearchPoolCache.keys().next().value;
+      if (firstKey) soundCloudSearchPoolCache.delete(firstKey);
+    }
+  }
+  return { tracks, hasMore };
+}
+
+export async function searchSoundCloudTracksPaged(
+  query: string,
+  page = 1,
+  limit = 20,
+): Promise<{ tracks: Track[]; total: number; page: number; hasMore: boolean }> {
+  const safePage = Math.max(1, Math.floor(Number.isFinite(page) ? page : 1));
+  const safeLimit = Math.max(1, Math.min(40, Math.floor(Number.isFinite(limit) ? limit : 20)));
+  const offset = (safePage - 1) * safeLimit;
+  const res = await searchSoundCloudTracks(query, safeLimit, offset);
+  const mappedForDedupe = res.tracks.map((t) => ({
+    ...t,
+    providerId: 'soundcloud',
+  }));
+  const deduped = dedupeTracksBySongIdentity(mappedForDedupe).map(({ providerId: _p, ...rest }) => rest as Track);
+  return {
+    tracks: deduped,
+    total: res.hasMore ? offset + deduped.length + safeLimit : offset + deduped.length,
+    page: safePage,
+    hasMore: res.hasMore,
+  };
+}
+
+function buildYouTubePagedQueries(cleanQ: string, pageIndex: number): string {
+  const base = cleanQ.trim();
+  const variants = [
+    /official\s+audio/i.test(base) ? base : `${base} official audio`,
+    `${base} song`,
+    `${base} official video`,
+    `${base} lyrics`,
+    `${base} music`,
+    `${base} live audio`,
+  ];
+  return variants[pageIndex % variants.length] || base;
+}
+
+function mapYouTubeStructuredToTracks(structured: Array<{ videoId: string; title: string; channel: string; durationSec: number | null; isLive: boolean }>): Track[] {
+  const tracks: Track[] = [];
+  for (const item of structured) {
+    const rawTitle = cleanSpaces(item.title);
+    const rawOwner = cleanSpaces(
+      item.channel
+        .replace(/\s*-\s*Topic$/i, '')
+        .replace(/\s*VEVO$/i, '')
+        .replace(/\s+(?:Official|Music|Records)$/i, ''),
+    );
+    let artist = rawOwner || 'YouTube Music';
+    let title = rawTitle;
+    const dashIdx = rawTitle.indexOf(' - ');
+    if (dashIdx > 1 && dashIdx < 50) {
+      artist = cleanSpaces(rawTitle.slice(0, dashIdx));
+      title = cleanSpaces(rawTitle.slice(dashIdx + 3).replace(/\((?:official|audio|video|lyrics)[^)]*\)/gi, ''));
+    }
+    const durationSec = item.durationSec && item.durationSec >= 60 ? item.durationSec : 205;
+    const seed = `ytm:${item.videoId}:${title}`;
+    const hash = deterministicHash(seed);
+    const spec = CODEC_POOL[hash % CODEC_POOL.length];
+    const fallback = pickCoverForSeed(seed);
+    tracks.push({
+      id: `ytm-${item.videoId}`,
+      title: title || rawTitle,
+      artist,
+      album: 'YouTube Music',
+      year: new Date().getFullYear(),
+      durationSec,
+      codec: spec.codec,
+      bitDepth: spec.bitDepth,
+      sampleRateKhz: spec.sampleRateKhz,
+      bitrateKbps: spec.bitrateKbps,
+      fileSizeBytes: Math.round(((spec.bitrateKbps * 1000) / 8) * durationSec),
+      coverUrl: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+      source: 'youtube',
+      youtubeVideoId: item.videoId,
+      youtubeVideoIds: [item.videoId],
+      youtubeAudioIds: [item.videoId],
+      genre: 'YouTube Music',
+      bpm: 92 + (hash % 42),
+      externalUrl: `https://music.youtube.com/watch?v=${item.videoId}`,
+      synthPreset: fallback.preset,
+      liked: false,
+      offlineCached: false,
+      addedAt: new Date().toISOString(),
+      tags: ['youtube'],
+    });
+  }
+  return tracks;
+}
+
+async function scrapeYouTubeMusicTracks(query: string, limit = 16, page = 1): Promise<Track[]> {
   try {
     const cleanQ = cleanSpaces(query);
-    const ytSearchTerm = /official\s+audio/i.test(cleanQ) ? cleanQ : `${cleanQ} official audio`;
-    const html = await fetchTextWithTimeout(
-      `https://www.youtube.com/results?search_query=${encodeURIComponent(ytSearchTerm)}`,
-      3600,
-    );
-    if (!html) return [];
-    const structured = extractStructuredYouTubeVideos(html, Math.max(limit * 2, 16)).filter(
-      (v) => !v.isLive && (v.durationSec === null || (v.durationSec >= 60 && v.durationSec <= 720)),
-    );
-    const tracks: Track[] = [];
-    for (const item of structured) {
-      if (tracks.length >= limit) break;
-      const rawTitle = cleanSpaces(item.title);
-      const rawOwner = cleanSpaces(
-        item.channel
-          .replace(/\s*-\s*Topic$/i, '')
-          .replace(/\s*VEVO$/i, '')
-          .replace(/\s+(?:Official|Music|Records)$/i, ''),
-      );
-      let artist = rawOwner || 'YouTube Music';
-      let title = rawTitle;
-      const dashIdx = rawTitle.indexOf(' - ');
-      if (dashIdx > 1 && dashIdx < 50) {
-        artist = cleanSpaces(rawTitle.slice(0, dashIdx));
-        title = cleanSpaces(rawTitle.slice(dashIdx + 3).replace(/\((?:official|audio|video|lyrics)[^)]*\)/gi, ''));
+    if (!cleanQ) return [];
+    const safePage = Math.max(1, Math.min(6, Math.floor(Number.isFinite(page) ? page : 1)));
+    const key = cleanQ.toLowerCase();
+    const now = Date.now();
+    let pool = youtubeSearchPoolCache.get(key);
+    if (!pool || pool.expiresAt <= now) {
+      pool = { expiresAt: now + 1000 * 60 * 6, tracks: [], fetchedPages: new Set<number>() };
+      youtubeSearchPoolCache.set(key, pool);
+      if (youtubeSearchPoolCache.size > 100) {
+        const firstKey = youtubeSearchPoolCache.keys().next().value;
+        if (firstKey) youtubeSearchPoolCache.delete(firstKey);
       }
-      const durationSec = item.durationSec && item.durationSec >= 60 ? item.durationSec : 205;
-      const seed = `ytm:${item.videoId}:${title}`;
-      const hash = deterministicHash(seed);
-      const spec = CODEC_POOL[hash % CODEC_POOL.length];
-      const fallback = pickCoverForSeed(seed);
-      tracks.push({
-        id: `ytm-${item.videoId}`,
-        title: title || rawTitle,
-        artist,
-        album: 'YouTube Music',
-        year: new Date().getFullYear(),
-        durationSec,
-        codec: spec.codec,
-        bitDepth: spec.bitDepth,
-        sampleRateKhz: spec.sampleRateKhz,
-        bitrateKbps: spec.bitrateKbps,
-        fileSizeBytes: Math.round(((spec.bitrateKbps * 1000) / 8) * durationSec),
-        coverUrl: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
-        source: 'youtube',
-        youtubeVideoId: item.videoId,
-        youtubeVideoIds: [item.videoId],
-        youtubeAudioIds: [item.videoId],
-        genre: 'YouTube Music',
-        bpm: 92 + (hash % 42),
-        externalUrl: `https://music.youtube.com/watch?v=${item.videoId}`,
-        synthPreset: fallback.preset,
-        liked: false,
-        offlineCached: false,
-        addedAt: new Date().toISOString(),
-      });
     }
-    return tracks;
+
+    const neededCount = Math.max(limit * safePage, limit);
+    const pagesToFetch: number[] = [];
+    for (let p = 0; p < Math.min(safePage + 1, 6); p++) {
+      if (!pool.fetchedPages.has(p) && (p === 0 || pool.tracks.length < neededCount + 8)) {
+        pagesToFetch.push(p);
+      }
+    }
+
+    if (pagesToFetch.length > 0) {
+      const fetchBatch = pagesToFetch.slice(0, safePage === 1 ? 1 : 2);
+      const htmlResults = await Promise.all(
+        fetchBatch.map((pIdx) => {
+          pool!.fetchedPages.add(pIdx);
+          const ytSearchTerm = buildYouTubePagedQueries(cleanQ, pIdx);
+          return fetchTextWithTimeout(
+            `https://www.youtube.com/results?search_query=${encodeURIComponent(ytSearchTerm)}`,
+            4000,
+          );
+        }),
+      );
+
+      const existingVideoIds = new Set(pool.tracks.map((t) => t.youtubeVideoId || t.id));
+      for (const html of htmlResults) {
+        if (!html) continue;
+        const structured = extractStructuredYouTubeVideos(html, 36).filter(
+          (v) => !v.isLive && (v.durationSec === null || (v.durationSec >= 60 && v.durationSec <= 780)),
+        );
+        const mapped = mapYouTubeStructuredToTracks(structured);
+        for (const tr of mapped) {
+          const vid = tr.youtubeVideoId || tr.id;
+          if (existingVideoIds.has(vid)) continue;
+          existingVideoIds.add(vid);
+          pool.tracks.push(tr);
+        }
+      }
+    }
+
+    return pool.tracks.slice(0, neededCount);
   } catch {
     return [];
   }
+}
+
+export async function searchYouTubeTracksPaged(
+  query: string,
+  page = 1,
+  limit = 18,
+): Promise<{ tracks: Track[]; total: number; page: number; hasMore: boolean }> {
+  const safePage = Math.max(1, Math.min(6, Math.floor(Number.isFinite(page) ? page : 1)));
+  const safeLimit = Math.max(1, Math.min(36, Math.floor(Number.isFinite(limit) ? limit : 18)));
+  const cleanQ = cleanSpaces(query);
+  if (!cleanQ) return { tracks: [], total: 0, page: safePage, hasMore: false };
+
+  const allFetched = await scrapeYouTubeMusicTracks(cleanQ, safeLimit, safePage);
+  const start = (safePage - 1) * safeLimit;
+  // Return distinct YouTube video uploads for YouTube paging (skip only duplicate videoIds)
+  const seenVid = new Set<string>();
+  const uniqueTracks: Track[] = [];
+  for (const t of allFetched) {
+    const vid = t.youtubeVideoId || t.id;
+    if (seenVid.has(vid)) continue;
+    seenVid.add(vid);
+    uniqueTracks.push(t);
+  }
+
+  const pageTracks = uniqueTracks.slice(start, start + safeLimit);
+  const hasMore = start + safeLimit < uniqueTracks.length || (pageTracks.length >= Math.min(6, safeLimit) && safePage < 6);
+  return {
+    tracks: pageTracks,
+    total: uniqueTracks.length,
+    page: safePage,
+    hasMore,
+  };
 }
 
 interface AppleRssEntryRaw {
@@ -4677,10 +4930,73 @@ async function searchDeezerAlbums(query: string, limit = 10): Promise<LiveAlbumC
     }));
 }
 
+function inferTrackProviderKey(t: Track): string {
+  const idLower = (t.id || '').toLowerCase();
+  if (t.source === 'youtube' || t.youtubeVideoId || idLower.startsWith('ytm-') || idLower.startsWith('yt_')) return 'youtube';
+  if (t.source === 'soundcloud' || idLower.startsWith('sc-') || idLower.startsWith('sc_')) return 'soundcloud';
+  if (idLower.startsWith('js-') || idLower.startsWith('saavn') || idLower.startsWith('jiosaavn')) return 'jiosaavn';
+  if (idLower.startsWith('audius')) return 'audius';
+  if (idLower.startsWith('archive')) return 'archive';
+  if (idLower.startsWith('jamendo')) return 'jamendo';
+  if (idLower.startsWith('bk-dz-') || idLower.startsWith('dz_') || idLower.startsWith('deezer')) return 'deezer';
+  if (idLower.startsWith('bk-it-') || idLower.startsWith('it_') || idLower.startsWith('itunes')) return 'itunes';
+  return 'kova';
+}
+
+function rankAndPrioritizeEcosystemTracks(
+  rawTracks: Track[],
+  query: string,
+  mode: SearchMode,
+  limit: number,
+  targetProvider?: string,
+): Track[] {
+  if (rawTracks.length === 0) return [];
+  const normTarget = (targetProvider || '').trim().toLowerCase();
+  const isSpecificProvider = Boolean(normTarget && normTarget !== 'all' && normTarget !== 'kova');
+
+  // Score every candidate for relevance first
+  const scored = rawTracks
+    .map((track, idx) => {
+      const providerId = inferTrackProviderKey(track);
+      return {
+        track: { ...track, providerId },
+        providerId,
+        score: scoreSongSearchRelevance(track, query, mode),
+        idx,
+      };
+    })
+    .filter((item) => {
+      if (!isSpecificProvider) return true;
+      return item.providerId === normTarget || (normTarget === 'youtube' && Boolean(item.track.youtubeVideoId));
+    })
+    .sort((a, b) => {
+      if (!isSpecificProvider) {
+        const prioDiff = getProviderPriority(a.providerId) - getProviderPriority(b.providerId);
+        if (prioDiff !== 0) return prioDiff;
+      }
+      return b.score - a.score || a.idx - b.idx;
+    });
+
+  // Dedupe same song across different IDs / video IDs (prefers YouTube > SoundCloud > others, unions tags!)
+  const deduped = dedupeTracksBySongIdentity(
+    scored.map((s) => ({
+      ...s.track,
+      providerId: s.providerId,
+    })),
+  );
+
+  // Enforce strict provider priority order in 'all' mode: YouTube #1, SoundCloud #2, others after
+  const prioritized = isSpecificProvider ? deduped : sortTracksByProviderPriority(deduped, 'all');
+  return prioritized
+    .slice(0, limit)
+    .map(({ providerId: _p, ...rest }) => rest as Track);
+}
+
 export async function searchFullMusicEcosystem(
   query: string,
   limit = 24,
   mode: SearchMode = 'all',
+  options?: { provider?: string },
 ): Promise<{
   tracks: Track[];
   artists: ArtistProfile[];
@@ -4689,7 +5005,8 @@ export async function searchFullMusicEcosystem(
   const q = query.trim();
   if (!q) return { tracks: [], artists: [], albums: [] };
 
-  const cacheKey = `${mode}::${q.toLowerCase()}::${limit}`;
+  const targetProvider = (options?.provider || 'all').trim().toLowerCase();
+  const cacheKey = `${mode}::${targetProvider}::${q.toLowerCase()}::${limit}`;
   const cached = searchEcosystemCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.data;
@@ -4700,16 +5017,24 @@ export async function searchFullMusicEcosystem(
   let rawAlbums: LiveAlbumCard[] = [];
 
   if (mode === 'songs') {
-    // Strictly prioritize SONG TITLE endpoints sorted by global ranking so the real hit ranks #1 above covers,
-    // while still filtering out artist-only mismatches via rankSearchTracks(..., 'songs').
-    const [deezerSongTitle, deezerGeneral, itunesGeneral, jioSongs, itunesSongTitle] = await Promise.all([
-      searchDeezerBackend(q, Math.max(20, limit), undefined, true),
-      searchDeezerBackend(q, 14, undefined, false),
-      searchItunesBackend(q, 16),
+    const [ytTracks, scRes, deezerSongTitle, deezerGeneral, itunesGeneral, jioSongs, itunesSongTitle] = await Promise.all([
+      scrapeYouTubeMusicTracks(q, Math.max(16, Math.min(28, limit)), 1),
+      searchSoundCloudTracks(q, Math.max(12, Math.min(20, limit)), 0),
+      searchDeezerBackend(q, Math.max(16, limit), undefined, true),
+      searchDeezerBackend(q, 12, undefined, false),
+      searchItunesBackend(q, 14),
       searchJioSaavnSongs(q, 14),
-      searchItunesBackend(q, Math.max(18, limit), undefined, 'songTerm'),
+      searchItunesBackend(q, Math.max(16, limit), undefined, 'songTerm'),
     ]);
-    rawTracks = [...deezerSongTitle, ...deezerGeneral, ...itunesGeneral, ...jioSongs, ...itunesSongTitle];
+    rawTracks = [
+      ...ytTracks,
+      ...scRes.tracks,
+      ...jioSongs,
+      ...deezerSongTitle,
+      ...deezerGeneral,
+      ...itunesGeneral,
+      ...itunesSongTitle,
+    ];
   } else if (mode === 'artists') {
     const [deezerArtistsRes, itunesArtistsRes, deezerArtistSongs, itunesArtistSongs, jioSongs] = await Promise.all([
       fetchJsonWithTimeout<{ data?: DeezerChartArtistRaw[] }>(
@@ -4752,7 +5077,6 @@ export async function searchFullMusicEcosystem(
         externalUrl: a.link || undefined,
       });
     }
-    // Include iTunes artists (critical for indie/non-famous artists absent from Deezer!)
     for (const ia of itunesArtistsRes?.results || []) {
       const cleanName = cleanSpaces(ia.artistName || '');
       const key = normalizeArtistKey(cleanName);
@@ -4775,20 +5099,24 @@ export async function searchFullMusicEcosystem(
     ]);
     rawAlbums = [...dzAlbums, ...itAlbums];
   } else {
-    // 'all' mode: parallel song-title + general + JioSaavn + artists + albums with fast 2.4s timeouts
+    // 'all' mode: always fetch YouTube (#1 priority), SoundCloud (#2 priority), plus JioSaavn, Deezer, iTunes
     const [
-      itunesSongTitle,
-      deezerSongTitle,
+      ytTracks,
+      scRes,
       jioSongs,
+      deezerSongTitle,
+      itunesSongTitle,
       deezerGeneral,
       deezerArtistsRes,
       dzAlbums,
       itAlbums,
     ] = await Promise.all([
-      searchItunesBackend(q, Math.max(16, limit), undefined, 'songTerm'),
-      searchDeezerBackend(q, 14, undefined, true),
+      scrapeYouTubeMusicTracks(q, Math.max(16, Math.min(28, limit)), 1),
+      searchSoundCloudTracks(q, Math.max(12, Math.min(20, limit)), 0),
       searchJioSaavnSongs(q, 12),
-      searchDeezerBackend(q, 12, undefined, false),
+      searchDeezerBackend(q, 12, undefined, true),
+      searchItunesBackend(q, Math.max(12, Math.min(18, limit)), undefined, 'songTerm'),
+      searchDeezerBackend(q, 10, undefined, false),
       fetchJsonWithTimeout<{ data?: DeezerChartArtistRaw[] }>(
         `https://api.deezer.com/search/artist?q=${encodeURIComponent(q)}&limit=10`,
         2400,
@@ -4797,7 +5125,14 @@ export async function searchFullMusicEcosystem(
       searchItunesAlbums(q, 8),
     ]);
 
-    rawTracks = [...deezerSongTitle, ...deezerGeneral, ...jioSongs, ...itunesSongTitle];
+    rawTracks = [
+      ...ytTracks,
+      ...scRes.tracks,
+      ...jioSongs,
+      ...deezerSongTitle,
+      ...deezerGeneral,
+      ...itunesSongTitle,
+    ];
     rawAlbums = [...dzAlbums, ...itAlbums];
 
     for (const a of deezerArtistsRes?.data || []) {
@@ -4816,10 +5151,11 @@ export async function searchFullMusicEcosystem(
     }
   }
 
-  let tracks = rankSearchTracks(rawTracks, q, mode, limit);
-  if (tracks.length < 4 && (mode === 'all' || mode === 'songs')) {
-    const ytm = await scrapeYouTubeMusicTracks(q, 10);
-    tracks = rankSearchTracks([...rawTracks, ...ytm], q, mode, limit);
+  let tracks: Track[];
+  if (mode === 'all' || mode === 'songs') {
+    tracks = rankAndPrioritizeEcosystemTracks(rawTracks, q, mode, limit, targetProvider);
+  } else {
+    tracks = rankSearchTracks(rawTracks, q, mode, limit);
   }
 
   if (rawArtists.length === 0 && mode !== 'albums') {
@@ -4831,7 +5167,12 @@ export async function searchFullMusicEcosystem(
         name: primary,
         imageUrl: t.coverUrl,
         genre: t.genre || 'Artist',
-        source: t.source === 'youtube' ? 'youtube_music' : 'spotify',
+        source:
+          t.source === 'youtube'
+            ? 'youtube_music'
+            : t.source === 'soundcloud'
+            ? 'soundcloud'
+            : 'spotify',
       });
     }
   }

@@ -1,16 +1,42 @@
 import { AlertCircle, ArrowLeft, Search as SearchIcon } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayer } from '../../context/PlayerContext';
 import {
   fetchPlaylistTracks,
   searchCatalogue,
+  type CatalogueProviderFilter,
 } from '../../lib/api';
+import {
+  dedupeTracksBySongIdentity,
+  sortTracksByProviderPriority,
+} from '../../../shared/songDedupe';
 import type { Album, Artist, Track } from '../../types/music';
 import { DynamicText } from '../DynamicText';
 import { SafeImage } from '../SafeImage';
 import { TrackRow } from '../TrackRow';
 
 type SearchTab = 'tracks' | 'artists' | 'albums';
+
+const SOURCE_FILTERS: Array<{ id: CatalogueProviderFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'youtube', label: 'YouTube' },
+  { id: 'soundcloud', label: 'SoundCloud' },
+  { id: 'jiosaavn', label: 'JioSaavn' },
+  { id: 'deezer', label: 'Deezer' },
+  { id: 'itunes', label: 'iTunes' },
+  { id: 'radio', label: 'Radio' },
+];
+
+function formatSourceLabel(key: string): string {
+  const lower = key.toLowerCase();
+  if (lower === 'youtube') return 'YouTube';
+  if (lower === 'soundcloud') return 'SoundCloud';
+  if (lower === 'jiosaavn') return 'JioSaavn';
+  if (lower === 'itunes') return 'iTunes';
+  if (lower === 'deezer') return 'Deezer';
+  if (lower === 'radio') return 'Radio';
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
 
 const CATEGORY_CHIPS: Array<{ label: string; query: string }> = [
   { label: 'Romantic Songs', query: 'romantic songs' },
@@ -23,7 +49,7 @@ export function SearchScreen() {
   const { searchSeedQuery, setSearchSeedQuery, recordEvent } = usePlayer();
   const [query, setQuery] = useState(searchSeedQuery);
   const [activeTab, setActiveTab] = useState<SearchTab>('tracks');
-  const sourceFilter = 'all' as const;
+  const [sourceFilter, setSourceFilter] = useState<CatalogueProviderFilter>('all');
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +57,8 @@ export function SearchScreen() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [sourceCounts, setSourceCounts] = useState<Record<string, number> | null>(null);
+  const [allSourceCounts, setAllSourceCounts] = useState<Record<string, number> | null>(null);
+  const lastQueryRef = useRef('');
 
   const [tracks, setTracks] = useState<Track[]>([]);
   const [artists, setArtists] = useState<Artist[]>([]);
@@ -45,7 +73,7 @@ export function SearchScreen() {
     async (
       rawQuery: string,
       tab: SearchTab,
-      provider: 'all' = 'all',
+      provider: CatalogueProviderFilter = 'all',
       nextPage = 1,
       append = false
     ) => {
@@ -55,6 +83,10 @@ export function SearchScreen() {
       else {
         setLoading(true);
         setOpenedCollection(null);
+        if (trimmed.toLowerCase() !== lastQueryRef.current.toLowerCase()) {
+          setAllSourceCounts(null);
+          lastQueryRef.current = trimmed;
+        }
       }
       setError(null);
       setSearchedQuery(trimmed);
@@ -78,11 +110,22 @@ export function SearchScreen() {
           if (status >= 400) throw new Error(data.error || `Search failed (${status}).`);
           const items = data.items ?? [];
           setTracks((prev) => {
-            if (!append) return items;
-            const seen = new Set(prev.map((t) => t.id));
-            return [...prev, ...items.filter((t) => !seen.has(t.id))];
+            const combined = append ? [...prev, ...items] : items;
+            if (provider === 'youtube') {
+              const seen = new Set<string>();
+              return combined.filter((t) => {
+                if (seen.has(t.id)) return false;
+                seen.add(t.id);
+                return true;
+              });
+            }
+            const deduped = dedupeTracksBySongIdentity(combined);
+            return provider === 'all' ? sortTracksByProviderPriority(deduped, 'all') : deduped;
           });
           setSourceCounts(data.sourceCounts ?? null);
+          if (provider === 'all' && data.sourceCounts) {
+            setAllSourceCounts(data.sourceCounts);
+          }
           setHasMore(Boolean(data.hasMore));
           setPage(nextPage);
         } else if (tab === 'artists') {
@@ -199,25 +242,78 @@ export function SearchScreen() {
         </button>
       </form>
 
-      {/* Result type tabs */}
-      <div className="hud-panel-sm flex w-fit items-center gap-1 border-2 border-[#2C2C36] bg-[#16161C] p-1">
-        {(['tracks', 'artists', 'albums'] as SearchTab[]).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => {
-              setActiveTab(tab);
-              if (query.trim()) executeSearch(query, tab, sourceFilter, 1, false);
-            }}
-            className={`hud-btn min-h-[36px] px-4 py-2 font-display text-xs font-medium capitalize transition-colors whitespace-nowrap ${
-              activeTab === tab
-                ? 'bg-[#FF2A3B] text-[#0F0F12]'
-                : 'text-[#A1A1B5] hover:text-[#E6E6EE]'
-            }`}
+      {/* Result type tabs + source filter bar */}
+      <div className="flex flex-col gap-3">
+        <div className="hud-panel-sm flex w-fit flex-wrap items-center gap-1 border-2 border-[#2C2C36] bg-[#16161C] p-1">
+          {(['tracks', 'artists', 'albums'] as SearchTab[]).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab);
+                if (query.trim()) executeSearch(query, tab, sourceFilter, 1, false);
+              }}
+              className={`hud-btn min-h-[36px] px-4 py-2 font-display text-xs font-medium capitalize transition-colors whitespace-nowrap ${
+                activeTab === tab
+                  ? 'bg-[#FF2A3B] text-[#0F0F12]'
+                  : 'text-[#A1A1B5] hover:text-[#E6E6EE]'
+              }`}
+            >
+              {tab === 'albums' ? 'Playlists & Albums' : tab}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'tracks' && (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="tablist"
+            aria-label="Filter search results by source"
           >
-            {tab === 'albums' ? 'Playlists & Albums' : tab}
-          </button>
-        ))}
+            {SOURCE_FILTERS.map((src) => {
+              const isActive = sourceFilter === src.id;
+              const badgeCount =
+                src.id === 'all'
+                  ? null
+                  : sourceFilter === src.id
+                  ? sourceCounts?.[src.id] ?? null
+                  : allSourceCounts?.[src.id] ?? null;
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => {
+                    if (src.id === sourceFilter) return;
+                    setSourceFilter(src.id);
+                    const targetQ = query.trim() || searchedQuery.trim();
+                    if (targetQ) {
+                      setQuery(targetQ);
+                      executeSearch(targetQ, 'tracks', src.id, 1, false);
+                    }
+                  }}
+                  className={`hud-btn inline-flex min-h-[34px] items-center gap-1.5 border px-3 py-1.5 font-display text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    isActive
+                      ? 'border-[#FF2A3B] bg-[#FF2A3B] text-[#0F0F12]'
+                      : 'border-[#2C2C36] bg-[#16161C] text-[#A1A1B5] hover:border-[#FF2A3B]/60 hover:text-[#F4F1F2]'
+                  }`}
+                >
+                  <span>{src.label}</span>
+                  {badgeCount !== null && badgeCount > 0 && (
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        isActive ? 'text-[#0F0F12]/80' : 'text-[#71717A]'
+                      }`}
+                    >
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {error && (
@@ -297,14 +393,16 @@ export function SearchScreen() {
             <p className="text-xs text-[#A1A1AA]">
               <DynamicText
                 text={`Showing ${tracks.length} playable results for “${searchedQuery}”${
+                  sourceFilter !== 'all' ? ` on ${formatSourceLabel(sourceFilter)}` : ''
+                }${
                   sourceCounts
                     ? ` · ${Object.entries(sourceCounts)
                         .filter(([, count]) => count > 0)
-                        .map(([k, count]) => `${k[0].toUpperCase() + k.slice(1)} ${count}`)
+                        .map(([k, count]) => `${formatSourceLabel(k)} ${count}`)
                         .join(', ')}`
                     : ''
                 }`}
-                animKey={`${searchedQuery}:${tracks.length}`}
+                animKey={`${searchedQuery}:${sourceFilter}:${tracks.length}`}
               />
             </p>
             <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#121217]">
@@ -320,7 +418,13 @@ export function SearchScreen() {
                   onClick={() => executeSearch(searchedQuery, 'tracks', sourceFilter, page + 1, true)}
                   className="min-h-[44px] rounded-lg border border-white/[0.08] bg-[#121217] px-5 py-2.5 text-xs font-medium text-[#F4F1F2] transition-colors hover:border-[#E34855]/40 hover:bg-[#19191F] disabled:opacity-50"
                 >
-                  {loadingMore ? 'Loading more…' : 'Load more results'}
+                  {loadingMore
+                    ? 'Loading more…'
+                    : sourceFilter === 'youtube'
+                    ? 'Load more YouTube results'
+                    : sourceFilter === 'soundcloud'
+                    ? 'Load more SoundCloud results'
+                    : 'Load more results'}
                 </button>
               </div>
             )}

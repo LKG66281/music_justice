@@ -166,7 +166,106 @@ export interface AnalyticsSummaryResponse {
     signups: number;
   }>;
   catalog?: CatalogAdminAnalyticsResponse | null;
+  catalogDiagnostic?: SupabaseCatalogDiagnostic | null;
   quota?: AnalyticsQuotaSnapshot | null;
+  youtubeStatus?: YouTubeLiveStatusResponse | null;
+  ytdlpControl?: AdminYtDlpControlState | null;
+}
+
+export interface SupabaseCatalogDiagnostic {
+  status: 'ok' | 'env_missing' | 'auth_error' | 'rpc_missing' | 'network_error' | 'http_error';
+  supabaseConfigured: boolean;
+  rpcAvailable: boolean;
+  canonicalKeyColumnAvailable: boolean | null;
+  httpStatus: number | null;
+  message: string;
+}
+
+export interface YouTubeFetchLogEntry {
+  id: string;
+  timestamp: string;
+  kind: 'search' | 'popular' | 'probe';
+  query: string;
+  source:
+    | 'supabase_cache'
+    | 'youtube_api'
+    | 'scraper_quota_fallback'
+    | 'youtube_api_unconfigured'
+    | 'youtube_api_error'
+    | 'quota_exhausted_no_results';
+  returnedCount: number;
+  quotaReason: string | null;
+  savedStats?: {
+    attempted: number;
+    inserted: number;
+    updatedExisting: number;
+    skippedDuplicate: number;
+    skippedDisabled: boolean;
+    error?: string;
+  };
+}
+
+export interface YouTubeLiveStatusResponse {
+  youtubeApiConfigured: boolean;
+  supabaseConfigured: boolean;
+  youtubeApiStatus: 'working' | 'quota_exhausted' | 'unconfigured' | 'error' | 'unknown';
+  scraperStatus: 'active_fallback' | 'standby' | 'disabled';
+  scraperAllowedWithoutKey: boolean;
+  activeMode: string;
+  exhaustedReason: string | null;
+  cacheMissSavingActive: boolean;
+  telemetry: {
+    cacheHits: number;
+    apiFetches: number;
+    scraperFetches: number;
+    apiErrors: number;
+    totalInserted: number;
+    totalUpdated: number;
+    totalSkippedDuplicates: number;
+    saveErrors: number;
+    lastSource: YouTubeFetchLogEntry['source'] | null;
+    lastFetchedAt: string | null;
+    lastQuery: string | null;
+    lastError: string | null;
+    lastSaveStats: YouTubeFetchLogEntry['savedStats'] | null;
+    recentLogs: YouTubeFetchLogEntry[];
+  };
+}
+
+export interface AdminYtDlpControlState {
+  allowOnDeviceYtDlp: boolean;
+  allowServerYtDlp: boolean;
+  effectiveOnDeviceYtDlp: boolean;
+  effectiveServerYtDlp: boolean;
+  envServerEnabled: boolean;
+  envOnDeviceDisabled: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface ProviderHealthEntry {
+  id: string;
+  name: string;
+  group: 'database' | 'youtube' | 'primary_music' | 'saavn_mirror' | 'invidious_mirror' | 'piped_mirror';
+  targetHost: string;
+  status: 'healthy' | 'degraded' | 'down' | 'unconfigured';
+  latencyMs: number;
+  httpStatus: number | null;
+  message: string;
+  checkedAt: string;
+}
+
+export interface ProviderHealthReport {
+  checkedAt: string;
+  cached: boolean;
+  summary: {
+    total: number;
+    healthy: number;
+    degraded: number;
+    down: number;
+    unconfigured: number;
+  };
+  items: ProviderHealthEntry[];
 }
 
 export async function fetchAnalyticsSummary(idToken: string): Promise<AnalyticsSummaryResponse> {
@@ -184,4 +283,51 @@ export async function fetchAnalyticsSummary(idToken: string): Promise<AnalyticsS
     throw err;
   }
   return data as AnalyticsSummaryResponse;
+}
+
+export async function updateAdminYtDlpSettings(
+  idToken: string,
+  patch: { allowOnDeviceYtDlp?: boolean; allowServerYtDlp?: boolean }
+): Promise<AdminYtDlpControlState> {
+  const res = await apiFetch('/api/admin/settings', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(
+      (data as { error?: string })?.error || `Could not update yt-dlp settings (${res.status}).`
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return (data as { ytdlpControl: AdminYtDlpControlState }).ytdlpControl;
+}
+
+export async function fetchProviderHealth(
+  idToken: string,
+  options: { refresh?: boolean; probeYoutube?: boolean } = {}
+): Promise<ProviderHealthReport> {
+  const qs = new URLSearchParams();
+  if (options.refresh) qs.set('refresh', '1');
+  if (options.probeYoutube) qs.set('probeYoutube', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await apiFetch(`/api/admin/providers/health${suffix}`, {
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(
+      (data as { error?: string })?.error || `Health check failed (${res.status}).`
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return data as ProviderHealthReport;
 }

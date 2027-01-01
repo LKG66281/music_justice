@@ -731,3 +731,375 @@ export async function saveYouTubeTracksBatchToSupabase(
     };
   }
 }
+
+export type SupabaseDiagnosticStatus =
+  | 'ok'
+  | 'env_missing'
+  | 'auth_error'
+  | 'rpc_missing'
+  | 'network_error'
+  | 'http_error';
+
+export interface SupabaseCatalogDiagnostic {
+  status: SupabaseDiagnosticStatus;
+  supabaseConfigured: boolean;
+  rpcAvailable: boolean;
+  canonicalKeyColumnAvailable: boolean | null;
+  httpStatus: number | null;
+  message: string;
+}
+
+export interface SupabaseCatalogAnalyticsPayload {
+  rpcAvailable: boolean;
+  measuredAt: string;
+  dbSizeBytes: number;
+  dbLimitBytes: number;
+  tableSizes: {
+    songs: number;
+    playlists: number;
+    playlist_items: number;
+    user_playlists: number;
+    youtube_quota_logs: number;
+  };
+  counts: {
+    songs: number;
+    playlists: number;
+    playlist_items: number;
+    user_playlists: number;
+  };
+  bySource: Record<string, number>;
+  topTags: Array<{ tag: string; count: number }>;
+  growthDaily: Array<{ date: string; songs: number; playlists: number; items: number }>;
+  quotaDaily: Array<{ day_utc: string; bucket: string; units: number }>;
+  maintenance: {
+    runs: number;
+    totalMergedSongs: number;
+    totalUnionedTags: number;
+    totalRemovedPlaylists: number;
+    lastRun: {
+      ran_at: string;
+      merged_songs: number;
+      unioned_tags: number;
+      removed_playlists: number;
+      migrated_items: number;
+      migrated_aliases: number;
+    } | null;
+  };
+}
+
+function emptyCatalogAnalytics(rpcAvailable = false): SupabaseCatalogAnalyticsPayload {
+  return {
+    rpcAvailable,
+    measuredAt: new Date().toISOString(),
+    dbSizeBytes: 0,
+    dbLimitBytes: 524288000,
+    tableSizes: {
+      songs: 0,
+      playlists: 0,
+      playlist_items: 0,
+      user_playlists: 0,
+      youtube_quota_logs: 0,
+    },
+    counts: {
+      songs: 0,
+      playlists: 0,
+      playlist_items: 0,
+      user_playlists: 0,
+    },
+    bySource: {},
+    topTags: [],
+    growthDaily: [],
+    quotaDaily: [],
+    maintenance: {
+      runs: 0,
+      totalMergedSongs: 0,
+      totalUnionedTags: 0,
+      totalRemovedPlaylists: 0,
+      lastRun: null,
+    },
+  };
+}
+
+async function fetchTableRowCount(tableName: string): Promise<number> {
+  const res = await supabaseRestFetch(`/rest/v1/${encodeURIComponent(tableName)}?select=*&limit=1`, {
+    method: 'HEAD',
+    headers: { Prefer: 'count=exact' },
+  });
+  if (!res || !res.ok) return 0;
+  const contentRange = res.headers.get('content-range') || '';
+  const totalPart = contentRange.split('/')[1];
+  const parsed = Number(totalPart);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+async function checkCanonicalKeyColumn(): Promise<boolean> {
+  const res = await supabaseRestFetch('/rest/v1/songs?select=canonical_key&limit=1', {
+    method: 'GET',
+  });
+  return Boolean(res && res.ok);
+}
+
+/**
+ * Calls migration 002 RPC `public.get_catalog_storage_and_stats()` and returns
+ * accurate diagnostics (never falsely blaming migration 002 if env vars or auth failed).
+ */
+export async function getSupabaseCatalogAnalytics(): Promise<{
+  catalog: SupabaseCatalogAnalyticsPayload;
+  diagnostic: SupabaseCatalogDiagnostic;
+}> {
+  if (!isSupabaseCatalogConfigured()) {
+    return {
+      catalog: emptyCatalogAnalytics(false),
+      diagnostic: {
+        status: 'env_missing',
+        supabaseConfigured: false,
+        rpcAvailable: false,
+        canonicalKeyColumnAvailable: null,
+        httpStatus: null,
+        message: 'SUPABASE_URL or SUPABASE_SECRET_KEY is not configured on the server.',
+      },
+    };
+  }
+
+  const res = await supabaseRestFetch('/rest/v1/rpc/get_catalog_storage_and_stats', {
+    method: 'POST',
+    body: '{}',
+  });
+
+  if (!res) {
+    return {
+      catalog: emptyCatalogAnalytics(false),
+      diagnostic: {
+        status: 'network_error',
+        supabaseConfigured: true,
+        rpcAvailable: false,
+        canonicalKeyColumnAvailable: null,
+        httpStatus: null,
+        message: 'Could not reach Supabase REST API (network error or timeout).',
+      },
+    };
+  }
+
+  if (!res.ok) {
+    const bodyText = await res.text().catch(() => '');
+    const [songsCount, playlistsCount, itemsCount, aliasesCount, hasCanonicalKey] = await Promise.all([
+      fetchTableRowCount('songs'),
+      fetchTableRowCount('playlists'),
+      fetchTableRowCount('playlist_items'),
+      fetchTableRowCount('user_playlists'),
+      checkCanonicalKeyColumn(),
+    ]);
+    const fallback = emptyCatalogAnalytics(false);
+    fallback.counts = {
+      songs: songsCount,
+      playlists: playlistsCount,
+      playlist_items: itemsCount,
+      user_playlists: aliasesCount,
+    };
+
+    if (res.status === 401 || res.status === 403) {
+      return {
+        catalog: fallback,
+        diagnostic: {
+          status: 'auth_error',
+          supabaseConfigured: true,
+          rpcAvailable: false,
+          canonicalKeyColumnAvailable: hasCanonicalKey,
+          httpStatus: res.status,
+          message:
+            'Supabase rejected SUPABASE_SECRET_KEY (verify you set the service_role/secret key, not the anon key).',
+        },
+      };
+    }
+
+    if (res.status === 404 || /PGRST202|could not find the function/i.test(bodyText)) {
+      return {
+        catalog: fallback,
+        diagnostic: {
+          status: 'rpc_missing',
+          supabaseConfigured: true,
+          rpcAvailable: false,
+          canonicalKeyColumnAvailable: hasCanonicalKey,
+          httpStatus: res.status,
+          message:
+            'Connected to Supabase, but RPC get_catalog_storage_and_stats() is missing or PostgREST schema cache is stale. Re-run migration 002 (or NOTIFY pgrst, \'reload schema\').',
+        },
+      };
+    }
+
+    return {
+      catalog: fallback,
+      diagnostic: {
+        status: 'http_error',
+        supabaseConfigured: true,
+        rpcAvailable: false,
+        canonicalKeyColumnAvailable: hasCanonicalKey,
+        httpStatus: res.status,
+        message: `Supabase RPC failed (HTTP ${res.status}): ${bodyText.slice(0, 180) || 'unknown error'}`,
+      },
+    };
+  }
+
+  try {
+    const raw = (await res.json()) as Record<string, unknown>;
+    const rawTableSizes = (raw.table_sizes as Record<string, unknown> | undefined) || {};
+    const rawCounts = (raw.counts as Record<string, unknown> | undefined) || {};
+    const rawMaint = (raw.maintenance as Record<string, unknown> | undefined) || {};
+    const rawLastRun = (rawMaint.last_run as Record<string, unknown> | null | undefined) || null;
+    const hasCanonicalKey = await checkCanonicalKeyColumn();
+
+    const catalog: SupabaseCatalogAnalyticsPayload = {
+      rpcAvailable: true,
+      measuredAt: String(raw.measured_at || new Date().toISOString()),
+      dbSizeBytes: Number(raw.db_size_bytes || 0),
+      dbLimitBytes: Number(raw.db_limit_bytes || 524288000),
+      tableSizes: {
+        songs: Number(rawTableSizes.songs || 0),
+        playlists: Number(rawTableSizes.playlists || 0),
+        playlist_items: Number(rawTableSizes.playlist_items || 0),
+        user_playlists: Number(rawTableSizes.user_playlists || 0),
+        youtube_quota_logs: Number(rawTableSizes.youtube_quota_logs || 0),
+      },
+      counts: {
+        songs: Number(rawCounts.songs || 0),
+        playlists: Number(rawCounts.playlists || 0),
+        playlist_items: Number(rawCounts.playlist_items || 0),
+        user_playlists: Number(rawCounts.user_playlists || 0),
+      },
+      bySource:
+        raw.by_source && typeof raw.by_source === 'object'
+          ? Object.fromEntries(
+              Object.entries(raw.by_source as Record<string, unknown>).map(([k, v]) => [k, Number(v || 0)]),
+            )
+          : {},
+      topTags: Array.isArray(raw.top_tags)
+        ? raw.top_tags.map((t) => {
+            const obj = t as Record<string, unknown>;
+            return { tag: String(obj.tag || ''), count: Number(obj.count || 0) };
+          })
+        : [],
+      growthDaily: Array.isArray(raw.growth_daily)
+        ? raw.growth_daily.map((d) => {
+            const obj = d as Record<string, unknown>;
+            return {
+              date: String(obj.date || ''),
+              songs: Number(obj.songs || 0),
+              playlists: Number(obj.playlists || 0),
+              items: Number(obj.items || 0),
+            };
+          })
+        : [],
+      quotaDaily: Array.isArray(raw.quota_daily)
+        ? raw.quota_daily.map((q) => {
+            const obj = q as Record<string, unknown>;
+            return {
+              day_utc: String(obj.day_utc || ''),
+              bucket: String(obj.bucket || ''),
+              units: Number(obj.units || 0),
+            };
+          })
+        : [],
+      maintenance: {
+        runs: Number(rawMaint.runs || 0),
+        totalMergedSongs: Number(rawMaint.total_merged_songs || 0),
+        totalUnionedTags: Number(rawMaint.total_unioned_tags || 0),
+        totalRemovedPlaylists: Number(rawMaint.total_removed_playlists || 0),
+        lastRun: rawLastRun
+          ? {
+              ran_at: String(rawLastRun.ran_at || ''),
+              merged_songs: Number(rawLastRun.merged_songs || 0),
+              unioned_tags: Number(rawLastRun.unioned_tags || 0),
+              removed_playlists: Number(rawLastRun.removed_playlists || 0),
+              migrated_items: Number(rawLastRun.migrated_items || 0),
+              migrated_aliases: Number(rawLastRun.migrated_aliases || 0),
+            }
+          : null,
+      },
+    };
+
+    return {
+      catalog,
+      diagnostic: {
+        status: 'ok',
+        supabaseConfigured: true,
+        rpcAvailable: true,
+        canonicalKeyColumnAvailable: hasCanonicalKey,
+        httpStatus: 200,
+        message: hasCanonicalKey
+          ? 'Supabase connected · Migration 002 RPC & Migration 004 canonical_key active.'
+          : 'Supabase connected · Migration 002 RPC active (run migration 004 to add canonical_key index).',
+      },
+    };
+  } catch (err) {
+    return {
+      catalog: emptyCatalogAnalytics(false),
+      diagnostic: {
+        status: 'http_error',
+        supabaseConfigured: true,
+        rpcAvailable: false,
+        canonicalKeyColumnAvailable: null,
+        httpStatus: 200,
+        message: err instanceof Error ? err.message : 'Malformed JSON from Supabase RPC.',
+      },
+    };
+  }
+}
+
+export async function runSupabaseCatalogDedupe(): Promise<{
+  ok: boolean;
+  status: number;
+  data?: Record<string, unknown>;
+  error?: string;
+}> {
+  if (!isSupabaseCatalogConfigured()) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'SUPABASE_URL and SUPABASE_SECRET_KEY are not configured on the server.',
+    };
+  }
+
+  const res = await supabaseRestFetch('/rest/v1/rpc/dedupe_and_merge_catalog', {
+    method: 'POST',
+    body: '{}',
+  });
+  if (!res) {
+    return { ok: false, status: 502, error: 'Unable to reach Supabase RPC endpoint.' };
+  }
+  if (!res.ok) {
+    const bodyText = await res.text().catch(() => '');
+    return {
+      ok: false,
+      status: res.status,
+      error:
+        res.status === 404
+          ? 'RPC dedupe_and_merge_catalog() not found. Re-run migration 002 in Supabase.'
+          : `Dedupe RPC failed (HTTP ${res.status}): ${bodyText.slice(0, 180)}`,
+    };
+  }
+
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: true, status: 200, data };
+}
+
+export async function probeSupabaseHealth(): Promise<{
+  configured: boolean;
+  dbReachable: boolean;
+  rpc002Ok: boolean;
+  migration004Ok: boolean;
+  songCount: number | null;
+  latencyMs: number;
+  diagnostic: SupabaseCatalogDiagnostic;
+}> {
+  const started = Date.now();
+  const { catalog, diagnostic } = await getSupabaseCatalogAnalytics();
+  return {
+    configured: diagnostic.supabaseConfigured,
+    dbReachable: diagnostic.status === 'ok' || diagnostic.status === 'rpc_missing',
+    rpc002Ok: diagnostic.rpcAvailable,
+    migration004Ok: diagnostic.canonicalKeyColumnAvailable === true,
+    songCount: diagnostic.supabaseConfigured ? catalog.counts.songs : null,
+    latencyMs: Date.now() - started,
+    diagnostic,
+  };
+}

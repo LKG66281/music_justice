@@ -60,13 +60,24 @@ import {
   dedupeTracksBySongIdentity,
 } from './shared/songDedupe.ts';
 import {
+  getSupabaseCatalogAnalytics,
   getYouTubeQuotaStatus,
   isSupabaseCatalogConfigured,
+  runSupabaseCatalogDedupe,
 } from './server/supabaseCatalog.ts';
 import {
   fetchYouTubePopularWithWaterfall,
   searchYouTubeWithStrictWaterfall,
 } from './server/youtubeWaterfall.ts';
+import {
+  buildYouTubeLiveStatusSummary,
+  getYtDlpControlSnapshot,
+  isOnDeviceYtDlpAllowed,
+  isServerYtDlpAllowedByAdmin,
+  updateAdminRuntimeSettings,
+} from './server/adminControlStore.ts';
+import { verifyAdminRequest } from './server/adminAuth.ts';
+import { runThirdPartyHealthCheck } from './server/providerHealth.ts';
 import { scoreSongSearchRelevance } from './server/kova/search-engine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -351,7 +362,8 @@ async function createServer() {
   });
 
   app.get('/api/client-config', async (req: Request, res: Response) => {
-    const serverYtDlpEnabled = process.env.ENABLE_SERVER_YTDLP === '1';
+    const serverYtDlpEnabled = isServerYtDlpAllowedByAdmin();
+    const allowOnDeviceExtractor = isOnDeviceYtDlpAllowed();
     const tools = serverYtDlpEnabled
       ? await detectMediaTools().catch(() => ({
           ytdlpPath: null,
@@ -370,7 +382,7 @@ async function createServer() {
       ok: true,
       serverYtDlpEnabled,
       ytdlpAvailable: serverYtDlpEnabled && Boolean(tools.ytdlpPath),
-      allowOnDeviceExtractor: process.env.DISABLE_ON_DEVICE_YTDLP !== '1',
+      allowOnDeviceExtractor,
       latestYtDlpChannel: 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest',
       minSupportedAndroidExtractor: '0.18.1',
       minSupportedVersion: gate.minSupportedVersion,
@@ -546,7 +558,9 @@ async function createServer() {
 
   app.get('/api/ytdlp-audio', async (req: Request, res: Response) => {
     const mode = String(req.query.mode || 'stream').trim().toLowerCase();
-    const serverYtDlpEnabled = process.env.ENABLE_SERVER_YTDLP === '1';
+    const serverYtDlpEnabled = isServerYtDlpAllowedByAdmin();
+    const disabledReason =
+      process.env.ENABLE_SERVER_YTDLP !== '1' ? 'ytdlp_disabled_on_web' : 'ytdlp_disabled_by_admin';
     if (mode === 'info') {
       if (!serverYtDlpEnabled) {
         res.json({
@@ -556,7 +570,7 @@ async function createServer() {
           aria2cAvailable: false,
           downloader: 'none',
           cookiesConfigured: false,
-          reason: 'ytdlp_disabled_on_web',
+          reason: disabledReason,
         });
         return;
       }
@@ -576,8 +590,11 @@ async function createServer() {
       res.status(503).json({
         ok: false,
         downloader: 'none',
-        reason: 'ytdlp_disabled_on_web',
-        error: 'Server-side yt-dlp is disabled on web. Use Android APK bridge or official player fallback.',
+        reason: disabledReason,
+        error:
+          disabledReason === 'ytdlp_disabled_by_admin'
+            ? 'Server-side yt-dlp is currently turned OFF by the administrator.'
+            : 'Server-side yt-dlp is disabled on web. Use Android APK bridge or official player fallback.',
       });
       return;
     }
@@ -1678,8 +1695,164 @@ async function createServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/analytics/summary', (_req: Request, res: Response) => {
-    res.json(socialStore.getAnalyticsSummary());
+  app.get('/api/analytics/summary', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ error: adminCheck.error });
+      return;
+    }
+
+    const base = socialStore.getAnalyticsSummary();
+    const [{ catalog, diagnostic }, quota] = await Promise.all([
+      getSupabaseCatalogAnalytics(),
+      getYouTubeQuotaStatus(),
+    ]);
+
+    const youtubeApiConfigured = Boolean((process.env.YOUTUBE_API_KEY || '').trim());
+    const supabaseConfigured = isSupabaseCatalogConfigured();
+    const youtubeStatus = buildYouTubeLiveStatusSummary({
+      youtubeApiConfigured,
+      supabaseConfigured,
+      isTotalExhausted: quota.isTotalExhausted,
+      isSearchExhausted: quota.isSearchExhausted,
+      exhaustedReason: quota.exhaustedReason,
+    });
+
+    const ytLimit = 10_000;
+    const dayPt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
+    res.json({
+      generatedAt: base.generatedAt,
+      verifiedAs: adminCheck.username,
+      kpis: {
+        totalTrackedUsers: base.kpis.totalTrackedUsers,
+        signupsToday: 0,
+        signups7d: 0,
+        dauToday: base.kpis.activeUsers7d,
+        totalPlays: base.kpis.totalPlays,
+        playsToday: base.kpis.totalPlays,
+        listenMinutesToday: 0,
+        listenMinutesAllTime: 0,
+        pwaInstalls: 0,
+        totalChatGroups: base.kpis.totalChatGroups,
+        totalLiveRooms: base.kpis.totalLiveRooms,
+      },
+      content: {
+        topTracks: base.topTracks.map((t, idx) => ({
+          trackId: `local-${idx}`,
+          title: t.title,
+          artist: t.artist,
+          providerId: 'mixed',
+          plays: t.plays,
+        })),
+        topMoods: base.topMoods.map((m) => ({ name: m.label, count: m.value })),
+        playlistLookupHits: youtubeStatus.telemetry.cacheHits,
+        externalSearchFallbacks:
+          youtubeStatus.telemetry.apiFetches + youtubeStatus.telemetry.scraperFetches,
+        liveRadioPlays: 0,
+      },
+      assistantAndReliability: {
+        aiSongCommands: 0,
+        aiNonPlaybackQueries: 0,
+        audioErrors: 0,
+        micErrors: 0,
+        devices: {},
+        browsers: {},
+        os: {},
+      },
+      dailySeries: [],
+      catalog,
+      catalogDiagnostic: diagnostic,
+      quota: {
+        dayUtc: quota.dayUtc,
+        dayPt,
+        totalUnitsUsed: quota.totalUnits,
+        dailyCap: quota.dailyCap,
+        youtubeDailyLimit: ytLimit,
+        remainingDaily: Math.max(0, quota.dailyCap - quota.totalUnits),
+        remainingOfYouTubeLimit: Math.max(0, ytLimit - quota.totalUnits),
+        searchDailyCap: quota.searchDailyCap,
+        buckets: {
+          'search.list': quota.searchUnits,
+          'playlistItems.list': quota.playlistItemsUnits,
+          'videos.list': quota.videosUnits,
+          'playlists.list': quota.playlistsUnits,
+        },
+      },
+      youtubeStatus,
+      ytdlpControl: getYtDlpControlSnapshot(),
+    });
+  });
+
+  app.get('/api/admin/settings', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ error: adminCheck.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      ytdlpControl: getYtDlpControlSnapshot(),
+    });
+  });
+
+  app.post('/api/admin/settings', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ error: adminCheck.error });
+      return;
+    }
+
+    const patch: { allowOnDeviceYtDlp?: boolean; allowServerYtDlp?: boolean } = {};
+    if (typeof req.body?.allowOnDeviceYtDlp === 'boolean') {
+      patch.allowOnDeviceYtDlp = req.body.allowOnDeviceYtDlp;
+    }
+    if (typeof req.body?.allowServerYtDlp === 'boolean') {
+      patch.allowServerYtDlp = req.body.allowServerYtDlp;
+    }
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'Provide allowOnDeviceYtDlp or allowServerYtDlp boolean.' });
+      return;
+    }
+
+    updateAdminRuntimeSettings(patch, adminCheck.username);
+    res.json({
+      ok: true,
+      ytdlpControl: getYtDlpControlSnapshot(),
+    });
+  });
+
+  app.get('/api/admin/providers/health', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ error: adminCheck.error });
+      return;
+    }
+
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const probeYoutubeApi = req.query.probeYoutube === '1' || req.query.probeYoutube === 'true';
+    const report = await runThirdPartyHealthCheck({ forceRefresh, probeYoutubeApi });
+    res.json(report);
+  });
+
+  app.post('/api/playlists/dedupe', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ error: adminCheck.error });
+      return;
+    }
+
+    const result = await runSupabaseCatalogDedupe();
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error || 'Dedupe RPC failed.' });
+      return;
+    }
+    res.json(result.data);
   });
 
   app.get('/api/catalog-playlists', (_req: Request, res: Response) => {

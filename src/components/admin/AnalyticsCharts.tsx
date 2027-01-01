@@ -12,6 +12,7 @@ export function StorageDonutGauge({
   limitBytes,
   tableSizes,
   rpcAvailable,
+  diagnosticMessage,
 }: {
   usedBytes: number;
   limitBytes: number;
@@ -23,6 +24,7 @@ export function StorageDonutGauge({
     youtube_quota_logs: number;
   };
   rpcAvailable: boolean;
+  diagnosticMessage?: string | null;
 }) {
   const safeLimit = Math.max(1, limitBytes || 524288000);
   const ratio = Math.max(0, Math.min(1, usedBytes / safeLimit));
@@ -88,8 +90,8 @@ export function StorageDonutGauge({
           <div className="rounded-xl border border-white/[0.06] bg-[#09090C] px-3 py-2 sm:col-span-2">
             <p className="text-[11px] text-[#A1A1AA]">
               {rpcAvailable
-                ? 'Measured live via pg_database_size(current_database())'
-                : 'Run migration 002 in Supabase to enable live pg_database_size() readings.'}
+                ? diagnosticMessage || 'Measured live via pg_database_size(current_database())'
+                : diagnosticMessage || 'Supabase storage RPC unavailable.'}
             </p>
           </div>
         </div>

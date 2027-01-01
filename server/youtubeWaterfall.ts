@@ -8,6 +8,7 @@ import {
 } from './supabaseCatalog.ts';
 import type { JusticeTrack } from './trackAdapter.ts';
 import { inferSongVersion } from '../shared/songDedupe.ts';
+import { recordYouTubeWaterfallEvent } from './adminControlStore.ts';
 
 export type YouTubeWaterfallSource =
   | 'supabase_cache'
@@ -371,6 +372,12 @@ export async function searchYouTubeWithStrictWaterfall(params: {
   // Tier 1: Supabase Database First (Cache Hit)
   const dbHit = await searchSupabaseSongs(query, { page, limit });
   if (dbHit.tracks.length > 0) {
+    recordYouTubeWaterfallEvent({
+      kind: 'search',
+      query,
+      source: 'supabase_cache',
+      returnedCount: dbHit.tracks.length,
+    });
     return {
       tracks: dbHit.tracks,
       total: dbHit.total,
@@ -389,6 +396,14 @@ export async function searchYouTubeWithStrictWaterfall(params: {
         scraped.tracks.length > 0
           ? await saveYouTubeTracksBatchToSupabase(tracksToSaveBatch(scraped.tracks), query)
           : undefined;
+      recordYouTubeWaterfallEvent({
+        kind: 'search',
+        query,
+        source: 'scraper_quota_fallback',
+        returnedCount: scraped.tracks.length,
+        quotaReason: 'allow_scraper_without_key',
+        savedStats,
+      });
       return {
         tracks: scraped.tracks,
         total: scraped.total,
@@ -399,6 +414,13 @@ export async function searchYouTubeWithStrictWaterfall(params: {
         savedStats,
       };
     }
+    recordYouTubeWaterfallEvent({
+      kind: 'search',
+      query,
+      source: 'youtube_api_unconfigured',
+      returnedCount: 0,
+      quotaReason: 'YOUTUBE_API_KEY not configured',
+    });
     return {
       tracks: [],
       total: 0,
@@ -419,6 +441,13 @@ export async function searchYouTubeWithStrictWaterfall(params: {
       );
       const start = (page - 1) * limit;
       const sliced = apiRes.tracks.slice(start, start + limit);
+      recordYouTubeWaterfallEvent({
+        kind: 'search',
+        query,
+        source: 'youtube_api',
+        returnedCount: sliced.length,
+        savedStats,
+      });
       return {
         tracks: sliced,
         total: apiRes.tracks.length,
@@ -430,6 +459,13 @@ export async function searchYouTubeWithStrictWaterfall(params: {
     }
     if (apiRes.error) {
       // NEVER scrape while API key still has quota
+      recordYouTubeWaterfallEvent({
+        kind: 'search',
+        query,
+        source: 'youtube_api_error',
+        returnedCount: 0,
+        quotaReason: apiRes.error,
+      });
       return {
         tracks: [],
         total: 0,
@@ -439,6 +475,12 @@ export async function searchYouTubeWithStrictWaterfall(params: {
         quotaReason: apiRes.error,
       };
     }
+    recordYouTubeWaterfallEvent({
+      kind: 'search',
+      query,
+      source: 'youtube_api',
+      returnedCount: 0,
+    });
     return {
       tracks: [],
       total: 0,
@@ -454,13 +496,23 @@ export async function searchYouTubeWithStrictWaterfall(params: {
     scraped.tracks.length > 0
       ? await saveYouTubeTracksBatchToSupabase(tracksToSaveBatch(scraped.tracks), query)
       : undefined;
+  const fallbackSource: YouTubeWaterfallSource =
+    scraped.tracks.length > 0 ? 'scraper_quota_fallback' : 'quota_exhausted_no_results';
+  recordYouTubeWaterfallEvent({
+    kind: 'search',
+    query,
+    source: fallbackSource,
+    returnedCount: scraped.tracks.length,
+    quotaReason: apiRes.error || 'youtube_quota_exhausted',
+    savedStats,
+  });
 
   return {
     tracks: scraped.tracks,
     total: scraped.total,
     page: scraped.page,
     hasMore: scraped.hasMore,
-    source: scraped.tracks.length > 0 ? 'scraper_quota_fallback' : 'quota_exhausted_no_results',
+    source: fallbackSource,
     quotaReason: apiRes.error || 'youtube_quota_exhausted',
     savedStats,
   };
@@ -481,6 +533,12 @@ export async function fetchYouTubePopularWithWaterfall(params: {
   // Tier 1: Supabase cache
   const dbHit = await searchSupabaseSongs('', { page: 1, limit, popular: true });
   if (dbHit.tracks.length >= Math.min(limit, 5)) {
+    recordYouTubeWaterfallEvent({
+      kind: 'popular',
+      query: 'popular',
+      source: 'supabase_cache',
+      returnedCount: Math.min(limit, dbHit.tracks.length),
+    });
     return {
       tracks: dbHit.tracks.slice(0, limit),
       total: dbHit.total,
@@ -502,6 +560,14 @@ export async function fetchYouTubePopularWithWaterfall(params: {
               'trending music',
             )
           : undefined;
+      recordYouTubeWaterfallEvent({
+        kind: 'popular',
+        query: 'popular',
+        source: 'scraper_quota_fallback',
+        returnedCount: Math.min(limit, scraped.tracks.length),
+        quotaReason: 'allow_scraper_without_key',
+        savedStats,
+      });
       return {
         tracks: scraped.tracks.slice(0, limit),
         total: scraped.tracks.length,
@@ -511,6 +577,13 @@ export async function fetchYouTubePopularWithWaterfall(params: {
         savedStats,
       };
     }
+    recordYouTubeWaterfallEvent({
+      kind: 'popular',
+      query: 'popular',
+      source: 'youtube_api_unconfigured',
+      returnedCount: 0,
+      quotaReason: 'YOUTUBE_API_KEY not configured',
+    });
     return {
       tracks: [],
       total: 0,
@@ -547,6 +620,13 @@ export async function fetchYouTubePopularWithWaterfall(params: {
           tracks.length > 0
             ? await saveYouTubeTracksBatchToSupabase(tracksToSaveBatch(tracks), 'trending music')
             : undefined;
+        recordYouTubeWaterfallEvent({
+          kind: 'popular',
+          query: 'popular',
+          source: 'youtube_api',
+          returnedCount: Math.min(limit, tracks.length),
+          savedStats,
+        });
         return {
           tracks: tracks.slice(0, limit),
           total: tracks.length,
@@ -558,6 +638,13 @@ export async function fetchYouTubePopularWithWaterfall(params: {
       }
       const bodyText = await res.text().catch(() => '');
       if (!isQuotaExhaustedApiError(res.status, bodyText)) {
+        recordYouTubeWaterfallEvent({
+          kind: 'popular',
+          query: 'popular',
+          source: 'youtube_api_error',
+          returnedCount: 0,
+          quotaReason: `http_${res.status}`,
+        });
         return {
           tracks: [],
           total: 0,
@@ -569,13 +656,21 @@ export async function fetchYouTubePopularWithWaterfall(params: {
       }
       markYouTubeQuotaExhausted(`popular_videos_http_${res.status}`);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'popular_network_error';
+      recordYouTubeWaterfallEvent({
+        kind: 'popular',
+        query: 'popular',
+        source: 'youtube_api_error',
+        returnedCount: 0,
+        quotaReason: msg,
+      });
       return {
         tracks: [],
         total: 0,
         page: 1,
         hasMore: false,
         source: 'youtube_api_error',
-        quotaReason: err instanceof Error ? err.message : 'popular_network_error',
+        quotaReason: msg,
       };
     } finally {
       clearTimeout(timer);
@@ -588,13 +683,98 @@ export async function fetchYouTubePopularWithWaterfall(params: {
     scraped.tracks.length > 0
       ? await saveYouTubeTracksBatchToSupabase(tracksToSaveBatch(scraped.tracks), 'trending music')
       : undefined;
+  const fallbackSource: YouTubeWaterfallSource =
+    scraped.tracks.length > 0 ? 'scraper_quota_fallback' : 'quota_exhausted_no_results';
+  recordYouTubeWaterfallEvent({
+    kind: 'popular',
+    query: 'popular',
+    source: fallbackSource,
+    returnedCount: Math.min(limit, scraped.tracks.length),
+    quotaReason: gate.reason || 'youtube_quota_exhausted',
+    savedStats,
+  });
   return {
     tracks: scraped.tracks.slice(0, limit),
     total: scraped.tracks.length,
     page: 1,
     hasMore: false,
-    source: scraped.tracks.length > 0 ? 'scraper_quota_fallback' : 'quota_exhausted_no_results',
+    source: fallbackSource,
     quotaReason: gate.reason || 'youtube_quota_exhausted',
     savedStats,
+  };
+}
+
+/**
+ * Explicit admin-triggered 1-unit YouTube Data API v3 health check (`videos.list`).
+ * Never runs automatically on page load so quota is never wasted.
+ */
+export async function probeYouTubeApiLive(): Promise<{
+  ok: boolean;
+  status: 'working' | 'quota_exhausted' | 'unconfigured' | 'error';
+  httpStatus: number | null;
+  latencyMs: number;
+  message: string;
+}> {
+  const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: 'unconfigured',
+      httpStatus: null,
+      latencyMs: 0,
+      message: 'YOUTUBE_API_KEY is not configured on the server.',
+    };
+  }
+
+  const started = Date.now();
+  const res = await fetchVideoDetailsMetered(apiKey, ['W0DM5lcj6mw']);
+  const latencyMs = Date.now() - started;
+
+  if (res.quotaExhausted) {
+    recordYouTubeWaterfallEvent({
+      kind: 'probe',
+      query: 'admin_probe:W0DM5lcj6mw',
+      source: 'quota_exhausted_no_results',
+      returnedCount: 0,
+      quotaReason: res.error || 'quota_exhausted',
+    });
+    return {
+      ok: false,
+      status: 'quota_exhausted',
+      httpStatus: 403,
+      latencyMs,
+      message: `YouTube Data API quota exhausted (${res.error || 'limit reached'}). Scraper fallback active.`,
+    };
+  }
+
+  if (res.error) {
+    recordYouTubeWaterfallEvent({
+      kind: 'probe',
+      query: 'admin_probe:W0DM5lcj6mw',
+      source: 'youtube_api_error',
+      returnedCount: 0,
+      quotaReason: res.error,
+    });
+    return {
+      ok: false,
+      status: 'error',
+      httpStatus: null,
+      latencyMs,
+      message: `YouTube Data API error: ${res.error}`,
+    };
+  }
+
+  recordYouTubeWaterfallEvent({
+    kind: 'probe',
+    query: 'admin_probe:W0DM5lcj6mw',
+    source: 'youtube_api',
+    returnedCount: res.items.length,
+  });
+  return {
+    ok: true,
+    status: 'working',
+    httpStatus: 200,
+    latencyMs,
+    message: `YouTube Data API v3 responded OK (${latencyMs} ms, 1 unit metered).`,
   };
 }

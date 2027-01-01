@@ -1,25 +1,38 @@
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
+  CheckCircle2,
   Clock,
   Database,
   GitMerge,
+  Globe,
   HardDrive,
   Headphones,
   Loader2,
+  Power,
   RefreshCw,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Users,
   Volume2,
+  XCircle,
   Youtube,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { collection, getCountFromServer, getDocs, limit, query } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
 import { db, isFirebaseConfigured } from '../../lib/firebase';
-import { fetchAnalyticsSummary, type AnalyticsSummaryResponse } from '../../lib/analytics';
+import {
+  fetchAnalyticsSummary,
+  fetchProviderHealth,
+  updateAdminYtDlpSettings,
+  type AdminYtDlpControlState,
+  type AnalyticsSummaryResponse,
+  type ProviderHealthEntry,
+  type ProviderHealthReport,
+} from '../../lib/analytics';
 import { runCatalogDedupe, type CatalogDedupeResult } from '../../lib/catalogPlaylistsApi';
 import { formatRelativeTime } from '../../lib/format';
 import {
@@ -29,6 +42,50 @@ import {
   StorageDonutGauge,
   YouTubeQuotaChart,
 } from '../admin/AnalyticsCharts';
+
+const HEALTH_GROUP_LABELS: Record<ProviderHealthEntry['group'], string> = {
+  database: 'Supabase Database & Migrations',
+  youtube: 'YouTube API & Scraper',
+  primary_music: 'Primary Music Providers',
+  saavn_mirror: 'Saavn Mirrors (Individual)',
+  invidious_mirror: 'Invidious Mirrors',
+  piped_mirror: 'Piped Mirrors',
+};
+
+const HEALTH_GROUP_ORDER: ProviderHealthEntry['group'][] = [
+  'database',
+  'youtube',
+  'primary_music',
+  'saavn_mirror',
+  'invidious_mirror',
+  'piped_mirror',
+];
+
+function healthStatusStyles(status: ProviderHealthEntry['status']) {
+  if (status === 'healthy') return { dot: 'bg-emerald-400', text: 'text-emerald-400', label: 'Working' };
+  if (status === 'degraded') return { dot: 'bg-amber-400', text: 'text-amber-400', label: 'Degraded' };
+  if (status === 'down') return { dot: 'bg-rose-400', text: 'text-rose-400', label: 'Down' };
+  return { dot: 'bg-[#71717A]', text: 'text-[#A1A1AA]', label: 'Unconfigured' };
+}
+
+function sourceLabel(src: string | null | undefined): string {
+  switch (src) {
+    case 'supabase_cache':
+      return 'Supabase Cache';
+    case 'youtube_api':
+      return 'YouTube API v3';
+    case 'scraper_quota_fallback':
+      return 'Scraper Fallback';
+    case 'youtube_api_unconfigured':
+      return 'API Key Missing';
+    case 'youtube_api_error':
+      return 'API Error';
+    case 'quota_exhausted_no_results':
+      return 'Quota Exhausted';
+    default:
+      return 'None yet';
+  }
+}
 
 const SOURCE_COLORS: Record<string, string> = {
   youtube: '#e85d3f',
@@ -48,7 +105,42 @@ export function AdminScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [deduping, setDeduping] = useState(false);
   const [dedupeResult, setDedupeResult] = useState<CatalogDedupeResult | null>(null);
+  const [healthReport, setHealthReport] = useState<ProviderHealthReport | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [probingYoutube, setProbingYoutube] = useState(false);
+  const [updatingYtDlp, setUpdatingYtDlp] = useState(false);
+  const [ytdlpNotice, setYtdlpNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const loadHealth = useCallback(
+    async (options: { refresh?: boolean; probeYoutube?: boolean } = {}) => {
+      if (!user || !isAnalyticsAdmin) return;
+      if (options.probeYoutube) setProbingYoutube(true);
+      else setCheckingHealth(true);
+      try {
+        let token = await user.getIdToken(false);
+        let report: ProviderHealthReport;
+        try {
+          report = await fetchProviderHealth(token, options);
+        } catch (firstErr) {
+          const status = (firstErr as Error & { status?: number })?.status;
+          if (status === 401 || status === 403) {
+            token = await user.getIdToken(true);
+            report = await fetchProviderHealth(token, options);
+          } else {
+            throw firstErr;
+          }
+        }
+        setHealthReport(report);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to check provider health.');
+      } finally {
+        setCheckingHealth(false);
+        setProbingYoutube(false);
+      }
+    },
+    [user, isAnalyticsAdmin]
+  );
 
   const loadData = useCallback(
     async (isRefresh = false) => {
@@ -112,7 +204,35 @@ export function AdminScreen() {
   useEffect(() => {
     if (!authReady) return;
     void loadData();
-  }, [authReady, loadData]);
+    void loadHealth({ refresh: false });
+  }, [authReady, loadData, loadHealth]);
+
+  const handleToggleYtDlp = async (patch: {
+    allowOnDeviceYtDlp?: boolean;
+    allowServerYtDlp?: boolean;
+  }) => {
+    if (!user) return;
+    setUpdatingYtDlp(true);
+    setYtdlpNotice(null);
+    setError(null);
+    try {
+      const token = await user.getIdToken(true);
+      const updated: AdminYtDlpControlState = await updateAdminYtDlpSettings(token, patch);
+      setSummary((prev) => (prev ? { ...prev, ytdlpControl: updated } : prev));
+      setYtdlpNotice(
+        `Saved · Android yt-dlp is now ${updated.effectiveOnDeviceYtDlp ? 'ON' : 'OFF'} · Server yt-dlp is ${updated.effectiveServerYtDlp ? 'ON' : 'OFF'}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update yt-dlp settings.');
+    } finally {
+      setUpdatingYtDlp(false);
+    }
+  };
+
+  const handleTestYouTubeApi = async () => {
+    await loadHealth({ refresh: true, probeYoutube: true });
+    await loadData(true);
+  };
 
   const handleRunDedupe = async () => {
     if (!user) return;
@@ -168,7 +288,10 @@ export function AdminScreen() {
   const content = summary?.content;
   const assistant = summary?.assistantAndReliability;
   const catalog = summary?.catalog;
+  const catalogDiagnostic = summary?.catalogDiagnostic;
   const quota = summary?.quota;
+  const ytStatus = summary?.youtubeStatus;
+  const ytdlpControl = summary?.ytdlpControl;
 
   const ytDailyLimit = quota?.youtubeDailyLimit ?? 10000;
   const ytUsed = quota?.totalUnitsUsed ?? 0;
@@ -309,6 +432,334 @@ export function AdminScreen() {
             </div>
           </div>
 
+          {/* Supabase Diagnostic Banner when not fully OK */}
+          {catalogDiagnostic && catalogDiagnostic.status !== 'ok' && (
+            <div
+              role="status"
+              className="flex flex-wrap items-start gap-3 rounded-2xl border border-amber-500/35 bg-[#121217] p-4 text-xs"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-semibold text-amber-300">
+                  Supabase Status: {catalogDiagnostic.status.replace(/_/g, ' ')}
+                  {catalogDiagnostic.httpStatus ? ` (HTTP ${catalogDiagnostic.httpStatus})` : ''}
+                </p>
+                <p className="text-[#D4D4D8]">{catalogDiagnostic.message}</p>
+              </div>
+            </div>
+          )}
+
+          {/* YouTube Engine (API vs Scraper) & Fetch/Save Monitor */}
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121217] p-6 lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Youtube className="h-4.5 w-4.5 text-[var(--accent-color)]" aria-hidden="true" />
+                  <h2 className="text-base font-semibold text-[#F4F1F2]">
+                    YouTube Live Source &amp; Database Save Monitor
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleTestYouTubeApi()}
+                  disabled={probingYoutube}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#09090C] px-3 py-1.5 text-[11px] font-semibold text-[#F4F1F2] transition-colors hover:border-[var(--accent-color)]/45 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 text-[var(--accent-color)] ${probingYoutube ? 'animate-spin' : ''}`} />
+                  {probingYoutube ? 'Testing API…' : 'Test YouTube API (1u)'}
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-white/[0.06] bg-[#09090C] p-3.5">
+                  <p className="text-[11px] text-[#A1A1AA]">Currently Active</p>
+                  <p className="mt-1 text-xs font-semibold text-[#F4F1F2]">
+                    {ytStatus?.activeMode || 'Unknown'}
+                  </p>
+                  <p className="mt-1 text-[10px] text-[#A1A1AA]">
+                    Last: {sourceLabel(ytStatus?.telemetry.lastSource)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.06] bg-[#09090C] p-3.5">
+                  <p className="text-[11px] text-[#A1A1AA]">YouTube Data API v3</p>
+                  <p
+                    className={`mt-1 flex items-center gap-1.5 text-xs font-semibold ${
+                      ytStatus?.youtubeApiStatus === 'working'
+                        ? 'text-emerald-400'
+                        : ytStatus?.youtubeApiStatus === 'quota_exhausted'
+                          ? 'text-amber-400'
+                          : ytStatus?.youtubeApiStatus === 'error'
+                            ? 'text-rose-400'
+                            : 'text-[#A1A1AA]'
+                    }`}
+                  >
+                    {ytStatus?.youtubeApiStatus === 'working' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : ytStatus?.youtubeApiStatus === 'error' ? (
+                      <XCircle className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    )}
+                    {(ytStatus?.youtubeApiStatus || 'unknown').replace(/_/g, ' ')}
+                  </p>
+                  <p className="mt-1 text-[10px] text-[#A1A1AA]">
+                    Key: {ytStatus?.youtubeApiConfigured ? 'Configured' : 'Missing'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.06] bg-[#09090C] p-3.5">
+                  <p className="text-[11px] text-[#A1A1AA]">Scraper Fallback</p>
+                  <p
+                    className={`mt-1 text-xs font-semibold ${
+                      ytStatus?.scraperStatus === 'active_fallback'
+                        ? 'text-amber-400'
+                        : ytStatus?.scraperStatus === 'disabled'
+                          ? 'text-[#A1A1AA]'
+                          : 'text-emerald-400'
+                    }`}
+                  >
+                    {ytStatus?.scraperStatus === 'active_fallback'
+                      ? 'ACTIVE (Quota Exhausted)'
+                      : ytStatus?.scraperStatus === 'disabled'
+                        ? 'Disabled'
+                        : 'Standby (Safe)'}
+                  </p>
+                  <p className="mt-1 text-[10px] text-[#A1A1AA]">
+                    DB Save: {ytStatus?.cacheMissSavingActive ? 'ON' : 'OFF'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-6">
+                {[
+                  { label: 'DB Hits', value: ytStatus?.telemetry.cacheHits ?? 0, color: 'text-emerald-400' },
+                  { label: 'API Calls', value: ytStatus?.telemetry.apiFetches ?? 0, color: 'text-[#38bdf8]' },
+                  { label: 'Scrapes', value: ytStatus?.telemetry.scraperFetches ?? 0, color: 'text-amber-400' },
+                  { label: 'Inserted', value: ytStatus?.telemetry.totalInserted ?? 0, color: 'text-emerald-400' },
+                  { label: 'Merged', value: ytStatus?.telemetry.totalUpdated ?? 0, color: 'text-[#38bdf8]' },
+                  { label: 'Dupes Skip', value: ytStatus?.telemetry.totalSkippedDuplicates ?? 0, color: 'text-[#F4F1F2]' },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-xl border border-white/[0.06] bg-[#09090C] px-3 py-2 text-center">
+                    <p className={`font-mono text-base font-bold tabular-nums ${stat.color}`}>{stat.value}</p>
+                    <p className="text-[10px] text-[#A1A1AA]">{stat.label}</p>
+                  </div>
+                ))}
+              </div>
+
+              {ytStatus?.telemetry.lastError && (
+                <p className="rounded-xl border border-rose-500/25 bg-[#09090C] px-3 py-2 text-[11px] text-rose-300">
+                  Last error: {ytStatus.telemetry.lastError}
+                </p>
+              )}
+
+              <div className="space-y-1.5 border-t border-white/[0.08] pt-3">
+                <p className="text-xs font-semibold text-[#F4F1F2]">Recent YouTube Fetch &amp; Save Activity</p>
+                {!ytStatus?.telemetry.recentLogs || ytStatus.telemetry.recentLogs.length === 0 ? (
+                  <p className="py-2 text-[11px] text-[#A1A1AA]">
+                    No YouTube searches recorded yet since tracking started. Run a search to verify live fetch &amp; DB save behavior.
+                  </p>
+                ) : (
+                  <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    {ytStatus.telemetry.recentLogs.slice(0, 10).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-[#09090C] px-3 py-2 text-[11px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-mono font-semibold text-[#F4F1F2]">{sourceLabel(entry.source)}</span>
+                          <span className="mx-1.5 text-[#71717A]">·</span>
+                          <span className="text-[#D4D4D8]">&ldquo;{entry.query}&rdquo;</span>
+                          <span className="ml-1.5 text-[#71717A]">({entry.returnedCount} tracks)</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
+                          {entry.savedStats ? (
+                            entry.savedStats.error ? (
+                              <span className="text-rose-400">save err: {entry.savedStats.error}</span>
+                            ) : entry.savedStats.skippedDisabled ? (
+                              <span className="text-[#A1A1AA]">save off</span>
+                            ) : (
+                              <span className="text-emerald-400">
+                                +{entry.savedStats.inserted} / ~{entry.savedStats.updatedExisting} / dup {entry.savedStats.skippedDuplicate}
+                              </span>
+                            )
+                          ) : null}
+                          <span className="text-[#71717A]">{formatRelativeTime(entry.timestamp)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Admin yt-dlp Kill Switch Panel */}
+            <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121217] p-6">
+              <div className="flex items-center gap-2">
+                <Power className="h-4.5 w-4.5 text-[var(--accent-color)]" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-[#F4F1F2]">yt-dlp Mode Control</h2>
+              </div>
+              <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                Turn yt-dlp OFF immediately from the admin panel across clients. Changes apply on the next config check and stream request.
+              </p>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#09090C] p-3.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#F4F1F2]">Android APK yt-dlp</p>
+                    <p className="mt-0.5 text-[10px] text-[#A1A1AA]">
+                      {ytdlpControl?.envOnDeviceDisabled
+                        ? 'Locked OFF by DISABLE_ON_DEVICE_YTDLP=1'
+                        : ytdlpControl?.effectiveOnDeviceYtDlp
+                          ? 'Active on APK builds'
+                          : 'Turned OFF by admin'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(ytdlpControl?.allowOnDeviceYtDlp)}
+                    disabled={updatingYtDlp || Boolean(ytdlpControl?.envOnDeviceDisabled)}
+                    onClick={() =>
+                      void handleToggleYtDlp({
+                        allowOnDeviceYtDlp: !ytdlpControl?.allowOnDeviceYtDlp,
+                      })
+                    }
+                    className={`min-h-[34px] min-w-[64px] rounded-xl px-3 text-[11px] font-bold transition-colors disabled:opacity-45 ${
+                      ytdlpControl?.effectiveOnDeviceYtDlp
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                    }`}
+                  >
+                    {ytdlpControl?.effectiveOnDeviceYtDlp ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#09090C] p-3.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#F4F1F2]">Server / Web yt-dlp</p>
+                    <p className="mt-0.5 text-[10px] text-[#A1A1AA]">
+                      {!ytdlpControl?.envServerEnabled
+                        ? 'Disabled on web host (ENABLE_SERVER_YTDLP != 1)'
+                        : ytdlpControl?.effectiveServerYtDlp
+                          ? 'Active on server host'
+                          : 'Turned OFF by admin'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(ytdlpControl?.effectiveServerYtDlp)}
+                    disabled={updatingYtDlp || !ytdlpControl?.envServerEnabled}
+                    onClick={() =>
+                      void handleToggleYtDlp({
+                        allowServerYtDlp: !ytdlpControl?.allowServerYtDlp,
+                      })
+                    }
+                    className={`min-h-[34px] min-w-[64px] rounded-xl px-3 text-[11px] font-bold transition-colors disabled:opacity-45 ${
+                      ytdlpControl?.effectiveServerYtDlp
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                    }`}
+                  >
+                    {ytdlpControl?.effectiveServerYtDlp ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+
+              {ytdlpNotice && (
+                <p className="text-[11px] text-emerald-400">{ytdlpNotice}</p>
+              )}
+              {ytdlpControl?.updatedAt && (
+                <p className="text-[10px] text-[#71717A]">
+                  Last updated by @{ytdlpControl.updatedBy || 'admin'} · {formatRelativeTime(ytdlpControl.updatedAt)}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Third-Party Providers & Mirror Health Monitor */}
+          <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121217] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Globe className="h-4.5 w-4.5 text-[var(--accent-color)]" aria-hidden="true" />
+                  <h2 className="text-base font-semibold text-[#F4F1F2]">
+                    Third-Party Sites &amp; Mirror Health Monitor
+                  </h2>
+                </div>
+                {healthReport && (
+                  <p className="mt-1 text-[11px] text-[#A1A1AA]">
+                    {healthReport.summary.healthy} working · {healthReport.summary.degraded} degraded ·{' '}
+                    {healthReport.summary.down} down · {healthReport.summary.unconfigured} unconfigured
+                    {healthReport.cached ? ' · cached' : ''} · checked {formatRelativeTime(healthReport.checkedAt)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadHealth({ refresh: true })}
+                disabled={checkingHealth}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#09090C] px-3.5 py-2 text-xs font-semibold text-[#F4F1F2] transition-colors hover:border-[var(--accent-color)]/45 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-[var(--accent-color)] ${checkingHealth ? 'animate-spin' : ''}`} />
+                {checkingHealth ? 'Checking Sites…' : 'Check All Sites Now'}
+              </button>
+            </div>
+
+            {!healthReport && checkingHealth ? (
+              <div className="flex items-center justify-center py-8 text-xs text-[#A1A1AA]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent-color)]" />
+                Probing SoundCloud, JioSaavn, Saavn mirrors, and APIs…
+              </div>
+            ) : healthReport ? (
+              <div className="space-y-4">
+                {HEALTH_GROUP_ORDER.map((groupKey) => {
+                  const groupItems = healthReport.items.filter((i) => i.group === groupKey);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={groupKey} className="space-y-2">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA]">
+                        {HEALTH_GROUP_LABELS[groupKey]}
+                      </h3>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {groupItems.map((item) => {
+                          const st = healthStatusStyles(item.status);
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex flex-col justify-between gap-1.5 rounded-xl border border-white/[0.06] bg-[#09090C] px-3.5 py-3"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-semibold text-[#F4F1F2]">{item.name}</p>
+                                  <p className="truncate font-mono text-[10px] text-[#71717A]">{item.targetHost}</p>
+                                </div>
+                                <span className={`inline-flex shrink-0 items-center gap-1.5 text-[10px] font-semibold ${st.text}`}>
+                                  <span className={`h-2 w-2 rounded-full ${st.dot}`} aria-hidden="true" />
+                                  {st.label}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-[#A1A1AA]">
+                                <span className="truncate">{item.message}</span>
+                                <span className="shrink-0 font-mono tabular-nums">
+                                  {item.latencyMs > 0 ? `${item.latencyMs}ms` : ''}
+                                  {item.httpStatus ? ` · ${item.httpStatus}` : ''}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-4 text-xs text-[#A1A1AA]">Click &ldquo;Check All Sites Now&rdquo; to probe providers.</p>
+            )}
+          </div>
+
           {/* Storage Meter & YouTube Quota Tracker */}
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Database Storage Meter */}
@@ -335,6 +786,7 @@ export function AdminScreen() {
                   }
                 }
                 rpcAvailable={Boolean(catalog?.rpcAvailable)}
+                diagnosticMessage={catalogDiagnostic?.message}
               />
             </div>
 

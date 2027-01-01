@@ -23,11 +23,7 @@ import {
   scoreSongSearchRelevance,
   type SearchMode,
 } from './search-engine';
-import {
-  dedupeTracksBySongIdentity,
-  getProviderPriority,
-  sortTracksByProviderPriority,
-} from '../../shared/songDedupe';
+import { dedupeTracksBySongIdentity } from '../../shared/songDedupe';
 import type {
   ArtistPageData,
   ArtistProfile,
@@ -4954,7 +4950,7 @@ function rankAndPrioritizeEcosystemTracks(
   const normTarget = (targetProvider || '').trim().toLowerCase();
   const isSpecificProvider = Boolean(normTarget && normTarget !== 'all' && normTarget !== 'kova');
 
-  // Score every candidate for relevance first
+  // Score every candidate strictly by relevance (provider-neutral!)
   const scored = rawTracks
     .map((track, idx) => {
       const providerId = inferTrackProviderKey(track);
@@ -4969,15 +4965,9 @@ function rankAndPrioritizeEcosystemTracks(
       if (!isSpecificProvider) return true;
       return item.providerId === normTarget || (normTarget === 'youtube' && Boolean(item.track.youtubeVideoId));
     })
-    .sort((a, b) => {
-      if (!isSpecificProvider) {
-        const prioDiff = getProviderPriority(a.providerId) - getProviderPriority(b.providerId);
-        if (prioDiff !== 0) return prioDiff;
-      }
-      return b.score - a.score || a.idx - b.idx;
-    });
+    .sort((a, b) => b.score - a.score || a.idx - b.idx);
 
-  // Dedupe same song across different IDs / video IDs (prefers YouTube > SoundCloud > others, unions tags!)
+  // Dedupe same song across different IDs (provider-neutral, keeps richest metadata & merges tags)
   const deduped = dedupeTracksBySongIdentity(
     scored.map((s) => ({
       ...s.track,
@@ -4985,9 +4975,7 @@ function rankAndPrioritizeEcosystemTracks(
     })),
   );
 
-  // Enforce strict provider priority order in 'all' mode: YouTube #1, SoundCloud #2, others after
-  const prioritized = isSpecificProvider ? deduped : sortTracksByProviderPriority(deduped, 'all');
-  return prioritized
+  return deduped
     .slice(0, limit)
     .map(({ providerId: _p, ...rest }) => rest as Track);
 }
@@ -5017,8 +5005,8 @@ export async function searchFullMusicEcosystem(
   let rawAlbums: LiveAlbumCard[] = [];
 
   if (mode === 'songs') {
-    const [ytTracks, scRes, deezerSongTitle, deezerGeneral, itunesGeneral, jioSongs, itunesSongTitle] = await Promise.all([
-      scrapeYouTubeMusicTracks(q, Math.max(16, Math.min(28, limit)), 1),
+    // Non-YouTube providers only; YouTube ALWAYS enters through server/youtubeWaterfall.ts
+    const [scRes, deezerSongTitle, deezerGeneral, itunesGeneral, jioSongs, itunesSongTitle] = await Promise.all([
       searchSoundCloudTracks(q, Math.max(12, Math.min(20, limit)), 0),
       searchDeezerBackend(q, Math.max(16, limit), undefined, true),
       searchDeezerBackend(q, 12, undefined, false),
@@ -5027,7 +5015,6 @@ export async function searchFullMusicEcosystem(
       searchItunesBackend(q, Math.max(16, limit), undefined, 'songTerm'),
     ]);
     rawTracks = [
-      ...ytTracks,
       ...scRes.tracks,
       ...jioSongs,
       ...deezerSongTitle,
@@ -5099,9 +5086,8 @@ export async function searchFullMusicEcosystem(
     ]);
     rawAlbums = [...dzAlbums, ...itAlbums];
   } else {
-    // 'all' mode: always fetch YouTube (#1 priority), SoundCloud (#2 priority), plus JioSaavn, Deezer, iTunes
+    // 'all' mode: non-YouTube providers only (YouTube enters strictly through youtubeWaterfall.ts)
     const [
-      ytTracks,
       scRes,
       jioSongs,
       deezerSongTitle,
@@ -5111,7 +5097,6 @@ export async function searchFullMusicEcosystem(
       dzAlbums,
       itAlbums,
     ] = await Promise.all([
-      scrapeYouTubeMusicTracks(q, Math.max(16, Math.min(28, limit)), 1),
       searchSoundCloudTracks(q, Math.max(12, Math.min(20, limit)), 0),
       searchJioSaavnSongs(q, 12),
       searchDeezerBackend(q, 12, undefined, true),
@@ -5126,7 +5111,6 @@ export async function searchFullMusicEcosystem(
     ]);
 
     rawTracks = [
-      ...ytTracks,
       ...scRes.tracks,
       ...jioSongs,
       ...deezerSongTitle,

@@ -1,0 +1,733 @@
+import {
+  extractNormalizedSongRecord,
+  getSongIdentityKey,
+  mergeSearchTagsText,
+  mergeSongTags,
+  normalizeSongIdentityPart,
+  type NormalizedSongRecord,
+} from '../shared/songDedupe.ts';
+import type { JusticeTrack } from './trackAdapter.ts';
+
+export type YouTubeQuotaBucket =
+  | 'search.list'
+  | 'videos.list'
+  | 'playlistItems.list'
+  | 'playlists.list';
+
+export interface SupabaseSongRow {
+  video_id: string;
+  title: string;
+  artist_name: string;
+  mood?: string | null;
+  search_tags?: string | null;
+  tags?: string[] | null;
+  is_remix?: boolean | null;
+  version?: string | null;
+  duration_sec?: number | null;
+  description?: string | null;
+  canonical_key?: string | null;
+  status?: string | null;
+  fetched_at?: string | null;
+}
+
+export interface BatchSaveStats {
+  attempted: number;
+  inserted: number;
+  updatedExisting: number;
+  skippedDuplicate: number;
+  skippedDisabled: boolean;
+  error?: string;
+}
+
+export interface YouTubeQuotaStatus {
+  dayUtc: string;
+  totalUnits: number;
+  searchUnits: number;
+  videosUnits: number;
+  playlistItemsUnits: number;
+  playlistsUnits: number;
+  dailyCap: number;
+  searchDailyCap: number;
+  exhaustedReason: string | null;
+  isTotalExhausted: boolean;
+  isSearchExhausted: boolean;
+}
+
+const REQUEST_TIMEOUT_MS = 5500;
+const QUOTA_HYDRATE_TTL_MS = 30_000;
+
+function getSupabaseConfig(): { url: string; secretKey: string } | null {
+  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const secretKey = (process.env.SUPABASE_SECRET_KEY || '').trim();
+  if (!url || !secretKey) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return { url: parsed.toString().replace(/\/+$/, ''), secretKey };
+  } catch {
+    return null;
+  }
+}
+
+export function isSupabaseCatalogConfigured(): boolean {
+  return Boolean(getSupabaseConfig());
+}
+
+export function isCacheMissSavingEnabled(): boolean {
+  return isSupabaseCatalogConfigured() && process.env.SUPABASE_DISABLE_CACHE_WRITES !== '1';
+}
+
+function getUtcDayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function parsePositiveIntEnv(name: string, fallback: number): number {
+  const raw = Number(process.env[name] || '');
+  if (Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  return fallback;
+}
+
+interface QuotaLedgerState {
+  dayUtc: string;
+  buckets: Record<YouTubeQuotaBucket, number>;
+  total: number;
+  exhaustedReason: string | null;
+  lastHydratedAt: number;
+}
+
+const quotaState: QuotaLedgerState = {
+  dayUtc: getUtcDayKey(),
+  buckets: {
+    'search.list': 0,
+    'videos.list': 0,
+    'playlistItems.list': 0,
+    'playlists.list': 0,
+  },
+  total: 0,
+  exhaustedReason: null,
+  lastHydratedAt: 0,
+};
+
+function ensureCurrentUtcDay(): void {
+  const today = getUtcDayKey();
+  if (quotaState.dayUtc !== today) {
+    quotaState.dayUtc = today;
+    quotaState.buckets = {
+      'search.list': 0,
+      'videos.list': 0,
+      'playlistItems.list': 0,
+      'playlists.list': 0,
+    };
+    quotaState.total = 0;
+    quotaState.exhaustedReason = null;
+    quotaState.lastHydratedAt = 0;
+  }
+}
+
+async function supabaseRestFetch(
+  pathWithQuery: string,
+  init: RequestInit = {},
+): Promise<Response | null> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const headers = new Headers(init.headers);
+    headers.set('apikey', cfg.secretKey);
+    headers.set('Authorization', `Bearer ${cfg.secretKey}`);
+    if (!headers.has('Content-Type') && init.body) {
+      headers.set('Content-Type', 'application/json');
+    }
+    return await fetch(`${cfg.url}${pathWithQuery}`, {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function sanitizePostgrestLikeTerm(raw: string): string {
+  return (raw || '')
+    .replace(/[%*,()"'\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+}
+
+function sanitizePostgrestInValue(raw: string): string {
+  return (raw || '').replace(/[",()\\]/g, '').trim();
+}
+
+export function mapSupabaseSongRowToJusticeTrack(row: SupabaseSongRow): JusticeTrack {
+  const videoId = (row.video_id || '').trim();
+  const version = (row.version || 'normal').trim().toLowerCase();
+  const durationSec =
+    typeof row.duration_sec === 'number' && Number.isFinite(row.duration_sec) && row.duration_sec > 0
+      ? Math.round(row.duration_sec)
+      : 0;
+  const tags = Array.isArray(row.tags)
+    ? row.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
+    : undefined;
+
+  return {
+    id: `ytm-${videoId}`,
+    providerId: 'youtube',
+    providerTrackId: videoId,
+    title: (row.title || 'Untitled').trim(),
+    artist: (row.artist_name || 'YouTube Music').trim(),
+    album: 'YouTube Music',
+    artworkUrl: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined,
+    durationSec,
+    genre: row.mood || 'YouTube Music',
+    mood: row.mood || undefined,
+    availability: 'embed_only',
+    streamUrl: videoId ? `https://www.youtube.com/embed/${videoId}` : undefined,
+    attribution: 'Cached YouTube catalog (Supabase)',
+    accentColor: '#FF2A3B',
+    isDemoSynth: false,
+    isLive: version === 'live',
+    isRemix: Boolean(row.is_remix || version === 'remix'),
+    version,
+    description: row.description || undefined,
+    tags: tags && tags.length > 0 ? tags : undefined,
+    licenseInfo: 'Official embedded YouTube Music player',
+    youtubeVideoId: videoId,
+  };
+}
+
+/**
+ * Hydrates today's UTC YouTube quota usage from Supabase RPC `get_youtube_quota_today`
+ * when configured, keeping in-memory counts in sync across restarts.
+ */
+async function hydrateQuotaFromSupabase(force = false): Promise<void> {
+  ensureCurrentUtcDay();
+  if (!isSupabaseCatalogConfigured()) return;
+  if (!force && Date.now() - quotaState.lastHydratedAt < QUOTA_HYDRATE_TTL_MS) return;
+
+  quotaState.lastHydratedAt = Date.now();
+  const res = await supabaseRestFetch('/rest/v1/rpc/get_youtube_quota_today', {
+    method: 'POST',
+    body: '{}',
+  });
+  if (!res || !res.ok) return;
+
+  try {
+    const data = (await res.json()) as Record<string, number> | null;
+    if (!data || typeof data !== 'object') return;
+    quotaState.buckets['search.list'] = Math.max(
+      quotaState.buckets['search.list'],
+      Number(data['search.list'] || 0),
+    );
+    quotaState.buckets['videos.list'] = Math.max(
+      quotaState.buckets['videos.list'],
+      Number(data['videos.list'] || 0),
+    );
+    quotaState.buckets['playlistItems.list'] = Math.max(
+      quotaState.buckets['playlistItems.list'],
+      Number(data['playlistItems.list'] || 0),
+    );
+    quotaState.buckets['playlists.list'] = Math.max(
+      quotaState.buckets['playlists.list'],
+      Number(data['playlists.list'] || 0),
+    );
+    const computedSum =
+      quotaState.buckets['search.list'] +
+      quotaState.buckets['videos.list'] +
+      quotaState.buckets['playlistItems.list'] +
+      quotaState.buckets['playlists.list'];
+    quotaState.total = Math.max(quotaState.total, Number(data.total || 0), computedSum);
+  } catch {
+    // Ignore malformed RPC response
+  }
+}
+
+export async function getYouTubeQuotaStatus(): Promise<YouTubeQuotaStatus> {
+  await hydrateQuotaFromSupabase(false);
+  ensureCurrentUtcDay();
+
+  const dailyCap = parsePositiveIntEnv('YOUTUBE_DAILY_QUOTA_CAP', 8000);
+  const searchDailyCap = parsePositiveIntEnv('YOUTUBE_SEARCH_DAILY_CAP', 2500);
+  const searchUnits = quotaState.buckets['search.list'];
+  const totalUnits = quotaState.total;
+
+  return {
+    dayUtc: quotaState.dayUtc,
+    totalUnits,
+    searchUnits,
+    videosUnits: quotaState.buckets['videos.list'],
+    playlistItemsUnits: quotaState.buckets['playlistItems.list'],
+    playlistsUnits: quotaState.buckets['playlists.list'],
+    dailyCap,
+    searchDailyCap,
+    exhaustedReason: quotaState.exhaustedReason,
+    isTotalExhausted: Boolean(quotaState.exhaustedReason) || totalUnits >= dailyCap,
+    isSearchExhausted:
+      Boolean(quotaState.exhaustedReason) ||
+      totalUnits >= dailyCap ||
+      searchUnits >= searchDailyCap,
+  };
+}
+
+export async function canSpendYouTubeQuota(
+  bucket: YouTubeQuotaBucket,
+  units: number,
+): Promise<{ allowed: boolean; reason: string | null }> {
+  const status = await getYouTubeQuotaStatus();
+  const cost = Math.max(0, Math.floor(units));
+
+  if (status.exhaustedReason) {
+    return { allowed: false, reason: status.exhaustedReason };
+  }
+  if (status.totalUnits + cost > status.dailyCap) {
+    return { allowed: false, reason: 'daily_quota_cap_reached' };
+  }
+  if (bucket === 'search.list' && status.searchUnits + cost > status.searchDailyCap) {
+    return { allowed: false, reason: 'search_quota_cap_reached' };
+  }
+  return { allowed: true, reason: null };
+}
+
+export async function recordYouTubeQuotaUsage(
+  bucket: YouTubeQuotaBucket,
+  units: number,
+): Promise<void> {
+  ensureCurrentUtcDay();
+  const safeUnits = Math.max(0, Math.floor(units));
+  if (safeUnits === 0) return;
+
+  quotaState.buckets[bucket] += safeUnits;
+  quotaState.total += safeUnits;
+
+  if (!isSupabaseCatalogConfigured()) return;
+  await supabaseRestFetch('/rest/v1/rpc/increment_youtube_quota', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_bucket: bucket,
+      p_units: safeUnits,
+    }),
+  });
+}
+
+export function markYouTubeQuotaExhausted(reason: string): void {
+  ensureCurrentUtcDay();
+  quotaState.exhaustedReason = reason || 'youtube_quota_exceeded';
+}
+
+export function resetQuotaStateForTests(): void {
+  quotaState.dayUtc = getUtcDayKey();
+  quotaState.buckets = {
+    'search.list': 0,
+    'videos.list': 0,
+    'playlistItems.list': 0,
+    'playlists.list': 0,
+  };
+  quotaState.total = 0;
+  quotaState.exhaustedReason = null;
+  quotaState.lastHydratedAt = 0;
+}
+
+/**
+ * Step 1 of the strict YouTube lookup waterfall:
+ * Query Supabase `public.songs` FIRST before touching YouTube Data API or scraper.
+ */
+export async function searchSupabaseSongs(
+  rawQuery: string,
+  options: { page?: number; limit?: number; popular?: boolean } = {},
+): Promise<{ tracks: JusticeTrack[]; total: number; hasMore: boolean }> {
+  if (!isSupabaseCatalogConfigured()) {
+    return { tracks: [], total: 0, hasMore: false };
+  }
+
+  const page = Math.max(1, Math.floor(options.page || 1));
+  const limit = Math.max(1, Math.min(48, Math.floor(options.limit || 24)));
+  const offset = (page - 1) * limit;
+
+  const params = new URLSearchParams();
+  params.set(
+    'select',
+    'video_id,title,artist_name,mood,search_tags,tags,is_remix,version,duration_sec,description,status,fetched_at',
+  );
+  params.set('status', 'eq.active');
+  params.set('order', 'fetched_at.desc');
+  params.set('limit', String(limit + 1));
+  params.set('offset', String(offset));
+
+  if (!options.popular) {
+    const clean = sanitizePostgrestLikeTerm(rawQuery);
+    const norm = sanitizePostgrestLikeTerm(normalizeSongIdentityPart(rawQuery));
+    if (!clean && !norm) {
+      return { tracks: [], total: 0, hasMore: false };
+    }
+    const term = norm || clean;
+    const orClauses = [
+      `title.ilike.*${term}*`,
+      `artist_name.ilike.*${term}*`,
+      `search_tags.ilike.*${term}*`,
+    ];
+    if (clean && clean.toLowerCase() !== term.toLowerCase()) {
+      orClauses.push(`title.ilike.*${clean}*`, `artist_name.ilike.*${clean}*`);
+    }
+    params.set('or', `(${orClauses.join(',')})`);
+  }
+
+  const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, {
+    method: 'GET',
+  });
+  if (!res || !res.ok) {
+    return { tracks: [], total: 0, hasMore: false };
+  }
+
+  try {
+    const rows = (await res.json()) as SupabaseSongRow[];
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { tracks: [], total: 0, hasMore: false };
+    }
+    const hasMore = rows.length > limit;
+    const sliced = rows.slice(0, limit);
+    return {
+      tracks: sliced.map(mapSupabaseSongRowToJusticeTrack),
+      total: offset + sliced.length + (hasMore ? 1 : 0),
+      hasMore,
+    };
+  } catch {
+    return { tracks: [], total: 0, hasMore: false };
+  }
+}
+
+async function fetchExistingSongsForDedup(
+  records: NormalizedSongRecord[],
+): Promise<{
+  byVideoId: Map<string, SupabaseSongRow>;
+  byCanonicalKey: Map<string, SupabaseSongRow>;
+  supportsCanonicalKeyColumn: boolean;
+}> {
+  const byVideoId = new Map<string, SupabaseSongRow>();
+  const byCanonicalKey = new Map<string, SupabaseSongRow>();
+  let supportsCanonicalKeyColumn = true;
+
+  const indexRow = (row: SupabaseSongRow) => {
+    if (!row?.video_id) return;
+    byVideoId.set(row.video_id.trim(), row);
+    const key =
+      row.canonical_key ||
+      getSongIdentityKey({
+        title: row.title,
+        artist: row.artist_name,
+        version: row.version || undefined,
+      });
+    if (key && !byCanonicalKey.has(key)) {
+      byCanonicalKey.set(key, row);
+    }
+  };
+
+  // 1. Lookup existing rows by video_id
+  const videoIds = Array.from(
+    new Set(records.map((r) => sanitizePostgrestInValue(r.video_id)).filter(Boolean)),
+  ).slice(0, 60);
+
+  if (videoIds.length > 0) {
+    const params = new URLSearchParams();
+    params.set(
+      'select',
+      'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,canonical_key,status',
+    );
+    params.set('video_id', `in.(${videoIds.join(',')})`);
+    let res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
+    if (res && res.status === 400) {
+      // Fallback if migration 004 (canonical_key column) has not been applied yet
+      supportsCanonicalKeyColumn = false;
+      params.set(
+        'select',
+        'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,status',
+      );
+      res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
+    }
+    if (res && res.ok) {
+      const rows = (await res.json()) as SupabaseSongRow[];
+      if (Array.isArray(rows)) rows.forEach(indexRow);
+    }
+  }
+
+  // 2. Lookup existing rows by canonical_key (or fallback normalized title match)
+  const canonicalKeys = Array.from(
+    new Set(
+      records
+        .map((r) => r.canonical_key)
+        .filter((k): k is string => Boolean(k))
+        .map(sanitizePostgrestInValue)
+        .filter(Boolean),
+    ),
+  ).slice(0, 60);
+
+  if (supportsCanonicalKeyColumn && canonicalKeys.length > 0) {
+    const params = new URLSearchParams();
+    params.set(
+      'select',
+      'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,canonical_key,status',
+    );
+    params.set('canonical_key', `in.(${canonicalKeys.map((k) => `"${k}"`).join(',')})`);
+    const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
+    if (res && res.ok) {
+      const rows = (await res.json()) as SupabaseSongRow[];
+      if (Array.isArray(rows)) rows.forEach(indexRow);
+    } else if (res && res.status === 400) {
+      supportsCanonicalKeyColumn = false;
+    }
+  }
+
+  if (!supportsCanonicalKeyColumn && records.length > 0) {
+    const titleTerms = Array.from(
+      new Set(
+        records
+          .map((r) => sanitizePostgrestLikeTerm(normalizeSongIdentityPart(r.title)))
+          .filter((t) => t.length >= 2),
+      ),
+    ).slice(0, 20);
+    if (titleTerms.length > 0) {
+      const params = new URLSearchParams();
+      params.set(
+        'select',
+        'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,status',
+      );
+      params.set('or', `(${titleTerms.map((t) => `title.ilike.*${t}*`).join(',')})`);
+      params.set('limit', '100');
+      const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
+      if (res && res.ok) {
+        const rows = (await res.json()) as SupabaseSongRow[];
+        if (Array.isArray(rows)) rows.forEach(indexRow);
+      }
+    }
+  }
+
+  return { byVideoId, byCanonicalKey, supportsCanonicalKeyColumn };
+}
+
+function buildMetadataMergePatch(
+  existing: SupabaseSongRow,
+  incoming: NormalizedSongRecord,
+): Record<string, unknown> | null {
+  const patch: Record<string, unknown> = {};
+
+  const existingTags = mergeSongTags(existing.tags, null);
+  const mergedTags = mergeSongTags(existing.tags, incoming.tags);
+  if (
+    mergedTags.length !== existingTags.length ||
+    mergedTags.some((t, i) => t !== existingTags[i])
+  ) {
+    patch.tags = mergedTags;
+  }
+
+  const mergedSearchTags = mergeSearchTagsText(existing.search_tags, incoming.search_tags);
+  if (mergedSearchTags && mergedSearchTags !== (existing.search_tags || '').trim()) {
+    patch.search_tags = mergedSearchTags;
+  }
+
+  if ((!existing.duration_sec || existing.duration_sec <= 0) && incoming.duration_sec) {
+    patch.duration_sec = incoming.duration_sec;
+  }
+
+  if (
+    incoming.description &&
+    incoming.description.length > (existing.description || '').length
+  ) {
+    patch.description = incoming.description;
+  }
+
+  if (!existing.is_remix && incoming.is_remix) {
+    patch.is_remix = true;
+  }
+
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
+/**
+ * Deduplicates a raw batch inside memory before talking to Supabase so identical
+ * songs within the same API response collapse to ONE richest record with merged tags.
+ */
+function collapseBatchDuplicates(records: NormalizedSongRecord[]): NormalizedSongRecord[] {
+  const byKey = new Map<string, NormalizedSongRecord>();
+  const ordered: string[] = [];
+
+  for (const rec of records) {
+    const key = rec.canonical_key ? `song:${rec.canonical_key}` : `vid:${rec.video_id}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, { ...rec });
+      ordered.push(key);
+      continue;
+    }
+    // Keep richer metadata without overwriting existing richer fields
+    const winnerHasBetterDur = Boolean(prev.duration_sec && prev.duration_sec > 0);
+    const merged: NormalizedSongRecord = {
+      ...prev,
+      duration_sec: winnerHasBetterDur ? prev.duration_sec : rec.duration_sec,
+      description:
+        (rec.description || '').length > (prev.description || '').length
+          ? rec.description
+          : prev.description,
+      is_remix: prev.is_remix || rec.is_remix,
+      tags: mergeSongTags(prev.tags, rec.tags),
+      search_tags: mergeSearchTagsText(prev.search_tags, rec.search_tags),
+    };
+    byKey.set(key, merged);
+  }
+
+  return ordered.map((k) => byKey.get(k)!).filter(Boolean);
+}
+
+/**
+ * Batch-saves ALL returned YouTube tracks from a cache-miss API or scraper batch
+ * into Supabase `public.songs`.
+ * - Enabled by default whenever Supabase is configured (no default-off test flag).
+ * - Deduplicates by BOTH `video_id` AND canonical normalized `(title, artist_name, version)`.
+ * - Existing rows never get duplicated; only missing metadata or new tags are merged.
+ */
+export async function saveYouTubeTracksBatchToSupabase(
+  tracks: Array<{
+    videoId: string;
+    title: string;
+    artistName: string;
+    description?: string | null;
+    durationSec?: number | null;
+    version?: string;
+    isRemix?: boolean;
+    tags?: string[];
+  }>,
+  searchQuery?: string,
+): Promise<BatchSaveStats> {
+  if (!isCacheMissSavingEnabled()) {
+    return {
+      attempted: tracks.length,
+      inserted: 0,
+      updatedExisting: 0,
+      skippedDuplicate: 0,
+      skippedDisabled: true,
+    };
+  }
+
+  const normalized = tracks
+    .map((t) =>
+      extractNormalizedSongRecord({
+        videoId: t.videoId,
+        title: t.title,
+        artistName: t.artistName,
+        description: t.description,
+        durationSec: t.durationSec,
+        version: t.version,
+        isRemix: t.isRemix,
+        tags: t.tags,
+        searchQuery,
+      }),
+    )
+    .filter((r): r is NormalizedSongRecord => Boolean(r));
+
+  if (normalized.length === 0) {
+    return {
+      attempted: tracks.length,
+      inserted: 0,
+      updatedExisting: 0,
+      skippedDuplicate: 0,
+      skippedDisabled: false,
+    };
+  }
+
+  const collapsed = collapseBatchDuplicates(normalized);
+  let inserted = 0;
+  let updatedExisting = 0;
+  let skippedDuplicate = normalized.length - collapsed.length;
+
+  try {
+    const { byVideoId, byCanonicalKey, supportsCanonicalKeyColumn } =
+      await fetchExistingSongsForDedup(collapsed);
+
+    const toInsert: Array<Record<string, unknown>> = [];
+
+    for (const rec of collapsed) {
+      const existing =
+        byVideoId.get(rec.video_id) ||
+        (rec.canonical_key ? byCanonicalKey.get(rec.canonical_key) : undefined);
+
+      if (existing) {
+        skippedDuplicate += 1;
+        const patch = buildMetadataMergePatch(existing, rec);
+        if (patch) {
+          const patchRes = await supabaseRestFetch(
+            `/rest/v1/songs?video_id=eq.${encodeURIComponent(existing.video_id)}`,
+            {
+              method: 'PATCH',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(patch),
+            },
+          );
+          if (patchRes && patchRes.ok) {
+            updatedExisting += 1;
+          }
+        }
+        continue;
+      }
+
+      const rowPayload: Record<string, unknown> = {
+        video_id: rec.video_id,
+        title: rec.title,
+        artist_name: rec.artist_name,
+        description: rec.description,
+        duration_sec: rec.duration_sec,
+        version: rec.version,
+        is_remix: rec.is_remix,
+        tags: rec.tags,
+        search_tags: rec.search_tags,
+        status: rec.status,
+      };
+      if (supportsCanonicalKeyColumn) {
+        rowPayload.canonical_key = rec.canonical_key;
+      }
+      toInsert.push(rowPayload);
+    }
+
+    if (toInsert.length > 0) {
+      const insertRes = await supabaseRestFetch('/rest/v1/songs?on_conflict=video_id', {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=ignore-duplicates,return=representation',
+        },
+        body: JSON.stringify(toInsert),
+      });
+      if (insertRes && insertRes.ok) {
+        const created = (await insertRes.json()) as SupabaseSongRow[];
+        inserted = Array.isArray(created) ? created.length : toInsert.length;
+      } else if (insertRes) {
+        return {
+          attempted: tracks.length,
+          inserted: 0,
+          updatedExisting,
+          skippedDuplicate,
+          skippedDisabled: false,
+          error: `supabase_insert_${insertRes.status}`,
+        };
+      }
+    }
+
+    return {
+      attempted: tracks.length,
+      inserted,
+      updatedExisting,
+      skippedDuplicate,
+      skippedDisabled: false,
+    };
+  } catch (err) {
+    return {
+      attempted: tracks.length,
+      inserted,
+      updatedExisting,
+      skippedDuplicate,
+      skippedDisabled: false,
+      error: err instanceof Error ? err.message : 'supabase_save_failed',
+    };
+  }
+}

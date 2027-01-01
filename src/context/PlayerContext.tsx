@@ -24,13 +24,11 @@ import {
   type ClientConfigGateFields,
 } from '../lib/versionGateClient';
 import {
-  canUseOnDeviceYtDlp,
-  isAndroidYtDlpAvailable,
   recordOnDeviceYtDlpFailure,
   recordOnDeviceYtDlpSuccess,
-  resolveAndroidYtDlpAudioUrl,
   setRemoteExtractorEnabled,
 } from '../lib/androidYtDlpBridge';
+import { resolvePlaybackStream } from '../lib/streamResolver';
 import { SonaAudioEngine } from '../lib/audioEngine';
 import {
   buildMissingDefaultPlaylists,
@@ -294,13 +292,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const r = await apiFetch('/api/client-config', { cache: 'no-store' });
         const cfg = (r.ok ? await r.json().catch(() => null) : null) as
           | (ClientConfigGateFields & {
+              serverYtDlpEnabled?: boolean;
               ytdlpAvailable?: boolean;
               allowOnDeviceExtractor?: boolean;
             })
           | null;
         if (cancelled) return;
         if (cfg) {
-          ytdlpAvailableRef.current = Boolean(cfg.ytdlpAvailable);
+          ytdlpAvailableRef.current = Boolean(
+            cfg.serverYtDlpEnabled === true && cfg.ytdlpAvailable === true,
+          );
           if (typeof cfg.allowOnDeviceExtractor === 'boolean') {
             setRemoteExtractorEnabled(cfg.allowOnDeviceExtractor);
           }
@@ -309,10 +310,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         const infoRes = await apiFetch('/api/ytdlp-audio?mode=info');
         const info = (infoRes.ok ? await infoRes.json().catch(() => null) : null) as {
+          serverYtDlpEnabled?: boolean;
           ytdlpAvailable?: boolean;
         } | null;
         if (!cancelled) {
-          ytdlpAvailableRef.current = Boolean(info?.ytdlpAvailable);
+          ytdlpAvailableRef.current = Boolean(
+            info?.serverYtDlpEnabled === true && info?.ytdlpAvailable === true,
+          );
         }
       } catch {
         if (!cancelled) {
@@ -1390,100 +1394,50 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             const rawDirectUrl = nonHlsCandidate?.proxiedUrl || data?.proxiedAudioUrl || null;
             const preferredDirectUrl = rawDirectUrl ? resolveApiUrl(rawDirectUrl) : null;
 
-            const startYouTubeEmbedFallback = (videoId: string) => {
-              fallbackVideoIdMapRef.current.delete(resolveId);
-              androidYtDlpTrackIdsRef.current.delete(resolveId);
-              const ytTrack: Track = {
-                ...effectiveTrack,
-                providerId: 'youtube',
-                providerTrackId: videoId,
-                availability: 'embed_only',
-                streamUrl: `https://www.youtube.com/embed/${videoId}`,
-              };
-              rememberTrack(ytTrack);
-              setCurrentTrack(ytTrack);
-              setIsBuffering(false);
-              ytRef.current?.setPendingSeek(startAtSec > 0.5 ? startAtSec : null);
-            };
+            resolvePlaybackStream({
+              track: effectiveTrack,
+              preferredDirectUrl,
+              primaryVideoId: data?.primaryVideoId || null,
+              durationSec: data?.durationSec ?? null,
+              serverYtDlpEnabled: ytdlpAvailableRef.current === true,
+              isCancelled: () => stateRef.current.currentTrack?.id !== resolveId,
+            })
+              .then((resolvedStream) => {
+                if (stateRef.current.currentTrack?.id !== resolveId) return;
+                if (resolvedStream.source === 'none' || !resolvedStream.track) {
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                  setPlayerError('Could not find a playable full stream for this track right now.');
+                  return;
+                }
 
-            const startServerYtDlpOrEmbed = (videoId: string) => {
-              // Tier 4: Cloud/VPS server-side yt-dlp audio-only (when installed on host)
-              if (ytdlpAvailableRef.current === true) {
-                const ytParams = new URLSearchParams({
-                  videoId,
-                  title: effectiveTrack.title,
-                  artist: effectiveTrack.artist,
-                  duration: String(Math.round(effectiveTrack.durationSec || 0)),
-                });
-                const audioOnlyTrack: Track = {
-                  ...effectiveTrack,
-                  streamUrl: resolveApiUrl(`/api/ytdlp-audio?${ytParams.toString()}`),
-                  availability: 'full',
-                };
-                rememberTrack(audioOnlyTrack);
-                setCurrentTrack(audioOnlyTrack);
-                engineRef.current?.loadAndPlay(audioOnlyTrack, startAtSec);
-                return;
-              }
-              // Tier 5: Official YouTube embedded player fallback (resilient against signature changes)
-              startYouTubeEmbedFallback(videoId);
-            };
+                if (resolvedStream.isAndroidYtDlp) {
+                  androidYtDlpTrackIdsRef.current.add(resolveId);
+                } else {
+                  androidYtDlpTrackIdsRef.current.delete(resolveId);
+                }
 
-            if (preferredDirectUrl) {
-              androidYtDlpTrackIdsRef.current.delete(resolveId);
-              const resolved: Track = {
-                ...effectiveTrack,
-                streamUrl: preferredDirectUrl,
-                availability: 'full',
-                durationSec: data.durationSec && data.durationSec > 0 ? Math.round(data.durationSec) : effectiveTrack.durationSec,
-              };
-              rememberTrack(resolved);
-              setCurrentTrack(resolved);
-              if (resolved.durationSec > 0) setDurationSec(resolved.durationSec);
-              engineRef.current?.loadAndPlay(resolved, startAtSec);
-            } else if (data?.primaryVideoId) {
-              const videoId = data.primaryVideoId;
-              // Tier 3: On-device Android yt-dlp bridge (VidMate-style phone-IP extraction)
-              // Guarded by self-healing circuit breaker + remote kill switch
-              if (isAndroidYtDlpAvailable() && canUseOnDeviceYtDlp()) {
-                resolveAndroidYtDlpAudioUrl({
-                  videoId,
-                  query: `${effectiveTrack.title} ${effectiveTrack.artist}`.trim(),
-                  title: effectiveTrack.title,
-                  artist: effectiveTrack.artist,
-                  durationSec: effectiveTrack.durationSec,
-                })
-                  .then((res) => {
-                    if (stateRef.current.currentTrack?.id !== resolveId) return;
-                    if (res.url) {
-                      androidYtDlpTrackIdsRef.current.add(resolveId);
-                      const nativeTrack: Track = {
-                        ...effectiveTrack,
-                        streamUrl: res.url,
-                        availability: 'full',
-                      };
-                      rememberTrack(nativeTrack);
-                      setCurrentTrack(nativeTrack);
-                      engineRef.current?.loadAndPlay(nativeTrack, startAtSec);
-                      return;
-                    }
-                    recordOnDeviceYtDlpFailure(res.error || 'android_resolve_failed');
-                    startServerYtDlpOrEmbed(videoId);
-                  })
-                  .catch(() => {
-                    if (stateRef.current.currentTrack?.id !== resolveId) return;
-                    recordOnDeviceYtDlpFailure('android_resolve_exception');
-                    startServerYtDlpOrEmbed(videoId);
-                  });
-                return;
-              }
+                rememberTrack(resolvedStream.track);
+                setCurrentTrack(resolvedStream.track);
 
-              startServerYtDlpOrEmbed(videoId);
-            } else {
-              setIsBuffering(false);
-              setIsPlaying(false);
-              setPlayerError('Could not find a playable full stream for this track right now.');
-            }
+                if (resolvedStream.durationSec && resolvedStream.durationSec > 0) {
+                  setDurationSec(resolvedStream.durationSec);
+                }
+
+                if (resolvedStream.isEmbedFallback) {
+                  fallbackVideoIdMapRef.current.delete(resolveId);
+                  setIsBuffering(false);
+                  ytRef.current?.setPendingSeek(startAtSec > 0.5 ? startAtSec : null);
+                } else {
+                  engineRef.current?.loadAndPlay(resolvedStream.track, startAtSec);
+                }
+              })
+              .catch(() => {
+                if (stateRef.current.currentTrack?.id !== resolveId) return;
+                setIsBuffering(false);
+                setIsPlaying(false);
+                setPlayerError('Unable to reach the audio stream resolver.');
+              });
           })
           .catch(() => {
             if (stateRef.current.currentTrack?.id !== resolveId) return;

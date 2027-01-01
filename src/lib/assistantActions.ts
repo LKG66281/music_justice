@@ -291,7 +291,7 @@ function rankTopCandidates(
     }
     // Slight preference for full-length playable tracks over unknown duration
     if (track.availability === 'full' || track.availability === 'embed_only') score += 6;
-    if (track.providerId === 'youtube' && /\bofficial\b/.test(titleNorm)) score += 10;
+    if (/\bofficial\b/.test(titleNorm)) score += 8;
 
     if (tasteProfile && tasteProfile.totalSignals > 0) {
       score += scoreTrackByMoodWeights(track, tasteProfile) * 14;
@@ -333,9 +333,9 @@ async function selectSmartTrack(
   clarificationQuestion?: string;
   options?: Array<{ index: number; label: string }>;
 }> {
-  const topFive = rankTopCandidates(tracks, query, userRequest, 5, tasteProfile);
-  if (topFive.length <= 1) {
-    return { track: topFive[0], reason: '', needsClarification: false };
+  const candidates = rankTopCandidates(tracks, query, userRequest, 12, tasteProfile);
+  if (candidates.length <= 1) {
+    return { track: candidates[0], reason: '', needsClarification: false };
   }
 
   try {
@@ -345,7 +345,7 @@ async function selectSmartTrack(
       tasteSummary,
       tasteWeights,
       allowClarification,
-      candidates: topFive.map((t, index) => ({
+      candidates: candidates.map((t, index) => ({
         index,
         title: t.title,
         artist: t.artist,
@@ -361,18 +361,18 @@ async function selectSmartTrack(
       })),
     });
     const safeIdx =
-      typeof result.chosenIndex === 'number' && result.chosenIndex >= 0 && result.chosenIndex < topFive.length
+      typeof result.chosenIndex === 'number' && result.chosenIndex >= 0 && result.chosenIndex < candidates.length
         ? result.chosenIndex
         : 0;
     return {
-      track: topFive[safeIdx],
+      track: candidates[safeIdx],
       reason: result.reason || '',
       needsClarification: Boolean(allowClarification && result.needsClarification),
       clarificationQuestion: result.clarificationQuestion,
       options: result.options,
     };
   } catch {
-    return { track: topFive[0], reason: '', needsClarification: false };
+    return { track: candidates[0], reason: '', needsClarification: false };
   }
 }
 

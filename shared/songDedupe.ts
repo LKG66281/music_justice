@@ -15,31 +15,40 @@ export interface DedupeTrackLike {
   youtubeVideoId?: string;
 }
 
-/**
- * Search/display priority order requested by user:
- * 1. YouTube (#1)
- * 2. SoundCloud (#2)
- * 3. All other providers after
- */
-const PROVIDER_PRIORITY_ORDER: Record<string, number> = {
-  youtube: 0,
-  soundcloud: 1,
-  jiosaavn: 2,
-  audius: 3,
-  jamendo: 4,
-  archive: 5,
-  deezer: 6,
-  itunes: 7,
-  radio: 8,
-  kova: 9,
-};
+export interface NormalizedSongRecord {
+  video_id: string;
+  title: string;
+  artist_name: string;
+  description: string | null;
+  duration_sec: number | null;
+  version: string;
+  is_remix: boolean;
+  tags: string[];
+  search_tags: string;
+  canonical_key: string | null;
+  status: 'active';
+}
 
-export function getProviderPriority(providerId: string | undefined | null): number {
-  const key = (providerId || '').trim().toLowerCase();
-  if (key === 'youtube_music' || key === 'yt') return PROVIDER_PRIORITY_ORDER.youtube;
-  if (key === 'saavn' || key === 'saavn_mirror') return PROVIDER_PRIORITY_ORDER.jiosaavn;
-  if (key === 'archive_org') return PROVIDER_PRIORITY_ORDER.archive;
-  return PROVIDER_PRIORITY_ORDER[key] ?? 20;
+const VALID_SONG_VERSIONS = new Set([
+  'normal',
+  'slowed',
+  'super_slowed',
+  'fast',
+  'remix',
+  'lofi',
+  'live',
+  'acoustic',
+  'instrumental',
+  'other',
+]);
+
+/**
+ * Neutral provider helper retained for display/metadata compatibility.
+ * General search ordering is strictly provider-neutral (ranked by relevance,
+ * never blindly forcing YouTube above SoundCloud, Audius, Jamendo, etc.).
+ */
+export function getProviderPriority(_providerId: string | undefined | null): number {
+  return 0;
 }
 
 export function normalizeSongIdentityPart(raw: string | undefined | null): string {
@@ -60,7 +69,9 @@ export function normalizeSongIdentityPart(raw: string | undefined | null): strin
 
 export function inferSongVersion(title: string | undefined | null, explicitVersion?: string): string {
   const normExplicit = (explicitVersion || '').trim().toLowerCase();
-  if (normExplicit && normExplicit !== 'normal') return normExplicit;
+  if (normExplicit && normExplicit !== 'normal' && VALID_SONG_VERSIONS.has(normExplicit)) {
+    return normExplicit;
+  }
   const lower = (title || '').toLowerCase();
   if (/\bsuper\s+slowed\b/.test(lower)) return 'super_slowed';
   if (/\bslowed\b/.test(lower)) return 'slowed';
@@ -78,37 +89,133 @@ export function getSongIdentityKey(
 ): string | null {
   const normTitle = normalizeSongIdentityPart(track.title);
   if (!normTitle) return null;
-  const cleanedArtist = (track.artist || '')
-    .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]
-    ?.replace(/\s*-\s*topic\s*$/i, '')
-    .replace(/\s*vevo\s*$/i, '') || '';
+  const cleanedArtist =
+    (track.artist || '')
+      .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]
+      ?.replace(/\s*-\s*topic\s*$/i, '')
+      .replace(/\s*vevo\s*$/i, '') || '';
   const normArtist = normalizeSongIdentityPart(cleanedArtist) || 'unknown';
   const version = inferSongVersion(track.title, track.version);
   return `${normArtist}::${normTitle}::${version}`;
 }
 
-function mergeTags(a?: string[], b?: string[]): string[] | undefined {
+export function mergeSongTags(a?: string[] | null, b?: string[] | null): string[] {
   const set = new Set<string>();
   for (const list of [a, b]) {
     if (!Array.isArray(list)) continue;
     for (const raw of list) {
-      const clean = (raw || '').trim().toLowerCase();
+      const clean = (raw || '').trim().toLowerCase().slice(0, 60);
       if (clean) set.add(clean);
     }
   }
-  if (set.size === 0) return undefined;
   return Array.from(set).sort();
 }
 
+export function mergeSearchTagsText(a?: string | null, b?: string | null): string {
+  const tokens = new Set<string>();
+  for (const raw of [a, b]) {
+    if (!raw) continue;
+    for (const tok of raw.toLowerCase().split(/\s+/)) {
+      const clean = tok.trim();
+      if (clean && clean.length >= 2 && clean.length <= 48) {
+        tokens.add(clean);
+      }
+    }
+  }
+  return Array.from(tokens).slice(0, 80).join(' ');
+}
+
+export function extractNormalizedSongRecord(input: {
+  videoId: string;
+  title: string;
+  artistName: string;
+  description?: string | null;
+  durationSec?: number | null;
+  version?: string;
+  isRemix?: boolean;
+  tags?: string[];
+  searchQuery?: string;
+}): NormalizedSongRecord | null {
+  const video_id = (input.videoId || '').trim();
+  const title = (input.title || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+  if (!video_id || !title) return null;
+
+  const artist_name = (input.artistName || 'Unknown Artist')
+    .replace(/\s*-\s*topic\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+
+  const version = inferSongVersion(title, input.version);
+  const is_remix = Boolean(
+    input.isRemix ||
+      version === 'remix' ||
+      /\b(remix|flip|mashup|edit|rework|slowed|reverb|lofi|lo-fi)\b/i.test(title),
+  );
+  const rawDur = Number(input.durationSec ?? 0);
+  const duration_sec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : null;
+  const description = input.description
+    ? input.description.replace(/\s+/g, ' ').trim().slice(0, 1500) || null
+    : null;
+
+  const queryTagTokens = (input.searchQuery || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2 && t.length <= 32);
+
+  const tags = mergeSongTags(
+    input.tags,
+    [
+      version !== 'normal' ? version : '',
+      is_remix ? 'remix' : '',
+      input.searchQuery ? input.searchQuery.trim().toLowerCase().slice(0, 50) : '',
+    ].filter(Boolean),
+  );
+
+  const search_tags = mergeSearchTagsText(
+    [
+      normalizeSongIdentityPart(title),
+      normalizeSongIdentityPart(artist_name),
+      ...queryTagTokens,
+      ...tags,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    null,
+  );
+
+  const canonical_key = getSongIdentityKey({
+    title,
+    artist: artist_name,
+    version,
+  });
+
+  return {
+    video_id,
+    title,
+    artist_name,
+    description,
+    duration_sec,
+    version,
+    is_remix,
+    tags,
+    search_tags,
+    canonical_key,
+    status: 'active',
+  };
+}
+
+/**
+ * Provider-neutral tie-breaker for deduplicating identical songs across IDs.
+ * Prefers richer metadata (duration, artwork, direct stream, description, tags)
+ * and earlier relevance rank — NEVER blindly favoring YouTube over other providers.
+ */
 function compareTrackPreference<T extends DedupeTrackLike>(
   a: T,
   aIdx: number,
   b: T,
   bIdx: number,
 ): number {
-  const prioDiff = getProviderPriority(a.providerId) - getProviderPriority(b.providerId);
-  if (prioDiff !== 0) return prioDiff;
-
   const aDur = Number(a.durationSec || 0) > 0 ? 0 : 1;
   const bDur = Number(b.durationSec || 0) > 0 ? 0 : 1;
   if (aDur !== bDur) return aDur - bDur;
@@ -117,17 +224,25 @@ function compareTrackPreference<T extends DedupeTrackLike>(
   const bArt = b.artworkUrl ? 0 : 1;
   if (aArt !== bArt) return aArt - bArt;
 
-  const aStream = a.streamUrl || a.youtubeVideoId ? 0 : 1;
-  const bStream = b.streamUrl || b.youtubeVideoId ? 0 : 1;
+  const aStream = a.streamUrl && !a.streamUrl.includes('youtube.com/embed') ? 0 : 1;
+  const bStream = b.streamUrl && !b.streamUrl.includes('youtube.com/embed') ? 0 : 1;
   if (aStream !== bStream) return aStream - bStream;
+
+  const aDesc = (a.description || '').length;
+  const bDesc = (b.description || '').length;
+  if (aDesc !== bDesc) return bDesc - aDesc;
+
+  const aTags = Array.isArray(a.tags) ? a.tags.length : 0;
+  const bTags = Array.isArray(b.tags) ? b.tags.length : 0;
+  if (aTags !== bTags) return bTags - aTags;
 
   return aIdx - bIdx;
 }
 
 /**
  * Deduplicates tracks that have different IDs / video_ids when they represent the
- * same normalized song (artist + title + version). Keeps the single best canonical
- * track (preferring YouTube #1 > SoundCloud #2 > others) and merges tags/metadata.
+ * same normalized song (artist + title + version). Keeps the single richest
+ * canonical track and union-merges tags/metadata without blind provider bias.
  */
 export function dedupeTracksBySongIdentity<T extends DedupeTrackLike>(tracks: T[]): T[] {
   const byKey = new Map<string, { track: T; idx: number }>();
@@ -150,19 +265,17 @@ export function dedupeTracksBySongIdentity<T extends DedupeTrackLike>(tracks: T[
     const winner = preferIncoming ? { ...incoming } : { ...existing.track };
     const loser = preferIncoming ? existing.track : incoming;
 
-    const mergedTags = mergeTags(winner.tags, loser.tags);
-    if (mergedTags) winner.tags = mergedTags;
+    const mergedTags = mergeSongTags(winner.tags, loser.tags);
+    if (mergedTags.length > 0) winner.tags = mergedTags;
     if (typeof winner.isRemix === 'boolean' || typeof loser.isRemix === 'boolean') {
       winner.isRemix = Boolean(winner.isRemix || loser.isRemix);
     }
+    if (!winner.version && loser.version) winner.version = loser.version;
     if (!winner.durationSec && loser.durationSec) winner.durationSec = loser.durationSec;
     if (!winner.artworkUrl && loser.artworkUrl) winner.artworkUrl = loser.artworkUrl;
     if (!winner.mood && loser.mood) winner.mood = loser.mood;
     if (!winner.genre && loser.genre) winner.genre = loser.genre;
-    if (
-      loser.description &&
-      loser.description.length > (winner.description?.length || 0)
-    ) {
+    if (loser.description && loser.description.length > (winner.description?.length || 0)) {
       winner.description = loser.description;
     }
     if (!winner.youtubeVideoId && loser.youtubeVideoId) {
@@ -171,7 +284,7 @@ export function dedupeTracksBySongIdentity<T extends DedupeTrackLike>(tracks: T[
 
     byKey.set(mapKey, {
       track: winner,
-      idx: preferIncoming ? existing.idx : existing.idx,
+      idx: existing.idx,
     });
   }
 
@@ -181,17 +294,12 @@ export function dedupeTracksBySongIdentity<T extends DedupeTrackLike>(tracks: T[
 }
 
 /**
- * Stably sorts tracks so in `all` mode:
- *   YouTube (#1) -> SoundCloud (#2) -> all other providers after.
- * Within each provider tier, the original relevance order is preserved.
+ * Provider-neutral pass-through preserved for compatibility.
+ * Does NOT reorder YouTube above other providers in general search results.
  */
 export function sortTracksByProviderPriority<T extends Pick<DedupeTrackLike, 'providerId'>>(
   tracks: T[],
-  mode: string = 'all',
+  _mode: string = 'all',
 ): T[] {
-  if (mode !== 'all') return tracks;
-  return tracks
-    .map((track, idx) => ({ track, idx, prio: getProviderPriority(track.providerId) }))
-    .sort((a, b) => a.prio - b.prio || a.idx - b.idx)
-    .map((entry) => entry.track);
+  return [...tracks];
 }

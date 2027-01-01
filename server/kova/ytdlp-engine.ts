@@ -60,8 +60,23 @@ export interface YtDlpDownloadResult {
   sizeBytes?: number;
   downloader: 'yt-dlp+aria2c' | 'yt-dlp' | 'none';
   source?: 'youtube' | 'soundcloud' | 'cache';
-  reason?: 'ytdlp_unavailable' | 'bot_blocked' | 'no_stream' | 'invalid_input' | 'timeout';
+  reason?:
+    | 'ytdlp_disabled_on_web'
+    | 'ytdlp_unavailable'
+    | 'bot_blocked'
+    | 'no_stream'
+    | 'invalid_input'
+    | 'timeout';
   error?: string;
+}
+
+/**
+ * Server-side yt-dlp is intentionally disabled on web/cloud deployments by default
+ * so it never blocks requests or triggers bot-checks. Set ENABLE_SERVER_YTDLP=1
+ * only in self-hosted/desktop environments where yt-dlp is explicitly supported.
+ */
+export function isServerYtDlpEnabled(): boolean {
+  return process.env.ENABLE_SERVER_YTDLP === '1';
 }
 
 export function sanitizeYouTubeVideoId(raw: string | null | undefined): string | null {
@@ -333,6 +348,14 @@ async function findInPath(binaryName: string): Promise<string | null> {
 let cachedTools: { value: MediaToolAvailability; expiresAt: number } | null = null;
 
 export async function detectMediaTools(forceRefresh = false): Promise<MediaToolAvailability> {
+  if (!isServerYtDlpEnabled()) {
+    return {
+      ytdlpPath: null,
+      aria2cPath: null,
+      cookiesPath: null,
+      downloader: 'none',
+    };
+  }
   if (!forceRefresh && cachedTools && cachedTools.expiresAt > Date.now()) {
     return cachedTools.value;
   }
@@ -567,6 +590,15 @@ export async function downloadAudioWithYtDlp(params: {
   const artist = sanitizeMediaQuery(params.artist?.split(',')[0] || '');
   if (!videoId && !title) {
     return { ok: false, downloader: 'none', reason: 'invalid_input' };
+  }
+
+  if (!isServerYtDlpEnabled()) {
+    return {
+      ok: false,
+      downloader: 'none',
+      reason: 'ytdlp_disabled_on_web',
+      error: 'Server-side yt-dlp is disabled on web deployments. Use direct streams, official embed, or the Android APK resolver.',
+    };
   }
 
   const tools = await detectMediaTools();

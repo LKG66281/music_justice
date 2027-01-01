@@ -240,22 +240,45 @@ export async function runPickTrackWithAI(payload: {
     durationSec?: number;
     isLive?: boolean;
     isRemix?: boolean;
+    version?: string;
+    tags?: string[];
+    description?: string;
   }>;
 }) {
   const ai = getGeminiClient();
+  const candidateLines = payload.candidates
+    .slice(0, 12)
+    .map((c) => {
+      const parts = [
+        `${c.index}. "${c.title}" by ${c.artist}`,
+        `[provider: ${c.providerId}]`,
+        c.version ? `[version: ${c.version}]` : '',
+        c.durationSec ? `[${c.durationSec}s]` : '',
+        c.isRemix ? '(remix)' : '',
+        c.isLive ? '(live)' : '',
+        Array.isArray(c.tags) && c.tags.length > 0 ? `tags=${c.tags.slice(0, 6).join(',')}` : '',
+        c.description ? `desc="${c.description.replace(/\s+/g, ' ').trim().slice(0, 100)}"` : '',
+      ].filter(Boolean);
+      return parts.join(' ');
+    })
+    .join('\n');
+
   const prompt = `User asked: "${payload.userRequest}" (search query: "${payload.query}").
 ${payload.tasteSummary ? `Listener taste: ${payload.tasteSummary}` : ''}
-Candidates:
-${payload.candidates
-  .slice(0, 12)
-  .map((c) => `${c.index}. "${c.title}" by ${c.artist} [${c.providerId}] ${c.durationSec ? `${c.durationSec}s` : ''} ${c.isRemix ? '(remix)' : ''} ${c.isLive ? '(live)' : ''}`)
-  .join('\n')}
-Pick the best matching track index (prefer official/studio versions unless remix/live was requested). Return JSON only.`;
+Candidates (from all music providers — do NOT blindly assume one provider is always right):
+${candidateLines}
+
+Evaluate title, artist, provider, version, duration, remix/live flags, tags, and description across ALL candidates.
+Choose the candidate MOST LIKELY to be the actual/original song the user asked for:
+- Prefer the original studio release by the real artist (avoid covers, karaoke, slowed/reverb, nightcore, fan remixes, mashups, lyric-line replies, or unrelated uploads from any provider unless the user explicitly requested that version).
+- If two candidates are both genuinely the exact original recording, prefer the cleaner/more authentic metadata and standard full song duration (~120–360s when applicable).
+Return JSON only.`;
 
   const interaction = await ai.interactions.create({
     model: 'gemini-helium',
     input: prompt,
-    system_instruction: 'You select the single best music track candidate matching a user request.',
+    system_instruction:
+      'You are an expert music librarian. Evaluate every candidate from every provider (YouTube, SoundCloud, Audius, Jamendo, JioSaavn, Deezer, iTunes, etc.) objectively and select the single best match that is the actual/original song requested by the user.',
     store: false,
     response_format: {
       type: 'text',

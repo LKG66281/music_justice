@@ -58,8 +58,16 @@ import {
 } from './shared/versionGate.ts';
 import {
   dedupeTracksBySongIdentity,
-  sortTracksByProviderPriority,
 } from './shared/songDedupe.ts';
+import {
+  getYouTubeQuotaStatus,
+  isSupabaseCatalogConfigured,
+} from './server/supabaseCatalog.ts';
+import {
+  fetchYouTubePopularWithWaterfall,
+  searchYouTubeWithStrictWaterfall,
+} from './server/youtubeWaterfall.ts';
+import { scoreSongSearchRelevance } from './server/kova/search-engine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -307,6 +315,16 @@ async function createServer() {
     process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
   );
 
+  const runYouTubeScraperFallback = async (query: string, page: number, limit: number) => {
+    const scraped = await searchYouTubeTracksPaged(query, page, limit);
+    return {
+      tracks: scraped.tracks.map(kovaTrackToJusticeTrack),
+      total: scraped.total,
+      page: scraped.page,
+      hasMore: scraped.hasMore,
+    };
+  };
+
   // ===== HEALTH & PROVIDER STATUS =====
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
@@ -316,21 +334,42 @@ async function createServer() {
         geminiConfigured,
         musicProvidersConfigured: 6,
         firebaseConfigured,
+        supabaseConfigured: isSupabaseCatalogConfigured(),
+        youtubeApiConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
       },
     });
   });
 
+  app.get('/api/catalogue/quota', async (_req: Request, res: Response) => {
+    const quota = await getYouTubeQuotaStatus();
+    res.json({
+      ok: true,
+      supabaseConfigured: isSupabaseCatalogConfigured(),
+      youtubeApiConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
+      quota,
+    });
+  });
+
   app.get('/api/client-config', async (req: Request, res: Response) => {
-    const tools = await detectMediaTools().catch(() => ({
-      ytdlpPath: null,
-      aria2cPath: null,
-      downloader: 'none',
-      cookiesPath: null,
-    }));
+    const serverYtDlpEnabled = process.env.ENABLE_SERVER_YTDLP === '1';
+    const tools = serverYtDlpEnabled
+      ? await detectMediaTools().catch(() => ({
+          ytdlpPath: null,
+          aria2cPath: null,
+          downloader: 'none' as const,
+          cookiesPath: null,
+        }))
+      : {
+          ytdlpPath: null,
+          aria2cPath: null,
+          downloader: 'none' as const,
+          cookiesPath: null,
+        };
     const gate = getServerVersionGate(req);
     res.json({
       ok: true,
-      ytdlpAvailable: Boolean(tools.ytdlpPath),
+      serverYtDlpEnabled,
+      ytdlpAvailable: serverYtDlpEnabled && Boolean(tools.ytdlpPath),
       allowOnDeviceExtractor: process.env.DISABLE_ON_DEVICE_YTDLP !== '1',
       latestYtDlpChannel: 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest',
       minSupportedAndroidExtractor: '0.18.1',
@@ -507,14 +546,38 @@ async function createServer() {
 
   app.get('/api/ytdlp-audio', async (req: Request, res: Response) => {
     const mode = String(req.query.mode || 'stream').trim().toLowerCase();
+    const serverYtDlpEnabled = process.env.ENABLE_SERVER_YTDLP === '1';
     if (mode === 'info') {
+      if (!serverYtDlpEnabled) {
+        res.json({
+          ok: true,
+          serverYtDlpEnabled: false,
+          ytdlpAvailable: false,
+          aria2cAvailable: false,
+          downloader: 'none',
+          cookiesConfigured: false,
+          reason: 'ytdlp_disabled_on_web',
+        });
+        return;
+      }
       const tools = await detectMediaTools();
       res.json({
         ok: true,
+        serverYtDlpEnabled: true,
         ytdlpAvailable: Boolean(tools.ytdlpPath),
         aria2cAvailable: Boolean(tools.aria2cPath),
         downloader: tools.downloader,
         cookiesConfigured: Boolean(tools.cookiesPath),
+      });
+      return;
+    }
+
+    if (!serverYtDlpEnabled) {
+      res.status(503).json({
+        ok: false,
+        downloader: 'none',
+        reason: 'ytdlp_disabled_on_web',
+        error: 'Server-side yt-dlp is disabled on web. Use Android APK bridge or official player fallback.',
       });
       return;
     }
@@ -848,8 +911,45 @@ async function createServer() {
       return;
     }
     try {
-      const data = await searchFullMusicEcosystem(q, limit, 'all');
-      res.json(data);
+      const [eco, ytRes] = await Promise.all([
+        searchFullMusicEcosystem(q, limit, 'all'),
+        searchYouTubeWithStrictWaterfall({
+          query: q,
+          page: 1,
+          limit: Math.min(18, limit),
+          scraperFallback: runYouTubeScraperFallback,
+        }),
+      ]);
+      const combined = [
+        ...(eco.tracks || []).map(kovaTrackToJusticeTrack),
+        ...ytRes.tracks,
+      ];
+      const ranked = dedupeTracksBySongIdentity(
+        combined
+          .map((track, idx) => ({
+            track,
+            idx,
+            score: scoreSongSearchRelevance(
+              {
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                durationSec: track.durationSec,
+              },
+              q,
+              'all',
+            ),
+          }))
+          .sort((a, b) => b.score - a.score || a.idx - b.idx)
+          .map((x) => x.track),
+      ).slice(0, limit);
+      rememberAdapterTracks(ranked);
+      res.json({
+        ...eco,
+        tracks: ranked,
+        youtubeSource: ytRes.source,
+        youtubeQuotaReason: ytRes.quotaReason || null,
+      });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Search failed.' });
     }
@@ -947,16 +1047,23 @@ async function createServer() {
       }
 
       if (provider === 'youtube' && type === 'tracks') {
-        const ytPaged = await searchYouTubeTracksPaged(q, page, limit);
-        const mapped = ytPaged.tracks.map(kovaTrackToJusticeTrack);
-        rememberAdapterTracks(mapped);
+        const ytRes = await searchYouTubeWithStrictWaterfall({
+          query: q,
+          page,
+          limit,
+          scraperFallback: runYouTubeScraperFallback,
+        });
+        rememberAdapterTracks(ytRes.tracks);
         res.json({
           providerId: 'youtube',
-          items: mapped,
-          total: ytPaged.total,
-          page: ytPaged.page,
-          hasMore: ytPaged.hasMore,
-          sourceCounts: { youtube: ytPaged.total },
+          items: ytRes.tracks,
+          total: ytRes.total,
+          page: ytRes.page,
+          hasMore: ytRes.hasMore,
+          sourceCounts: { youtube: ytRes.total },
+          youtubeSource: ytRes.source,
+          youtubeQuotaReason: ytRes.quotaReason || null,
+          savedStats: ytRes.savedStats,
         });
         return;
       }
@@ -977,7 +1084,17 @@ async function createServer() {
       }
 
       const fetchLimit = Math.min(60, Math.max(limit * page + 12, 48));
-      const eco = await searchFullMusicEcosystem(q, fetchLimit, 'all', { provider });
+      const [eco, ytRes] = await Promise.all([
+        searchFullMusicEcosystem(q, fetchLimit, 'all', { provider }),
+        provider === 'all' && type === 'tracks'
+          ? searchYouTubeWithStrictWaterfall({
+              query: q,
+              page,
+              limit: Math.min(24, limit),
+              scraperFallback: runYouTubeScraperFallback,
+            })
+          : Promise.resolve(null),
+      ]);
 
       if (type === 'artists') {
         const artists = (eco.artists || []).map(kovaArtistToJusticeArtist);
@@ -993,7 +1110,31 @@ async function createServer() {
         return;
       }
 
-      let mapped = dedupeTracksBySongIdentity((eco.tracks || []).map(kovaTrackToJusticeTrack));
+      const rawCombined = [
+        ...(eco.tracks || []).map(kovaTrackToJusticeTrack),
+        ...(ytRes ? ytRes.tracks : []),
+      ];
+
+      // Provider-neutral relevance sort + cross-ID deduplication (keeps richest metadata, merges tags)
+      let mapped = dedupeTracksBySongIdentity(
+        rawCombined
+          .map((track, idx) => ({
+            track,
+            idx,
+            score: scoreSongSearchRelevance(
+              {
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                durationSec: track.durationSec,
+              },
+              q,
+              'all',
+            ),
+          }))
+          .sort((a, b) => b.score - a.score || a.idx - b.idx)
+          .map((x) => x.track),
+      );
       rememberAdapterTracks(mapped);
 
       const allCounts: Record<string, number> = {};
@@ -1007,8 +1148,6 @@ async function createServer() {
             t.providerId === provider ||
             (provider === 'youtube' && Boolean(t.youtubeVideoId)),
         );
-      } else {
-        mapped = sortTracksByProviderPriority(mapped, 'all');
       }
 
       const sourceCounts: Record<string, number> =
@@ -1017,7 +1156,18 @@ async function createServer() {
           : allCounts;
 
       const paged = paginateSlice(mapped, page, limit);
-      res.json({ providerId: provider === 'all' ? 'all' : provider, ...paged, sourceCounts });
+      res.json({
+        providerId: provider === 'all' ? 'all' : provider,
+        ...paged,
+        sourceCounts,
+        ...(ytRes
+          ? {
+              youtubeSource: ytRes.source,
+              youtubeQuotaReason: ytRes.quotaReason || null,
+              savedStats: ytRes.savedStats,
+            }
+          : {}),
+      });
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to search KOVA music catalog.',
@@ -1072,10 +1222,21 @@ async function createServer() {
   app.get('/api/catalogue/youtube/popular', async (req: Request, res: Response) => {
     const limit = Math.max(1, Math.min(24, Number(req.query.limit || 10)));
     try {
-      const eco = await searchFullMusicEcosystem('trending music hits official', limit, 'all');
-      const items = (eco.tracks || []).map(kovaTrackToJusticeTrack).slice(0, limit);
-      rememberAdapterTracks(items);
-      res.json({ providerId: 'kova', items, total: items.length, page: 1, hasMore: false });
+      const ytRes = await fetchYouTubePopularWithWaterfall({
+        limit,
+        scraperFallback: runYouTubeScraperFallback,
+      });
+      rememberAdapterTracks(ytRes.tracks);
+      res.json({
+        providerId: 'youtube',
+        items: ytRes.tracks.slice(0, limit),
+        total: ytRes.total,
+        page: 1,
+        hasMore: false,
+        youtubeSource: ytRes.source,
+        youtubeQuotaReason: ytRes.quotaReason || null,
+        savedStats: ytRes.savedStats,
+      });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Popular tracks unavailable.', items: [] });
     }

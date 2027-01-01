@@ -6,10 +6,7 @@ import {
   searchCatalogue,
   type CatalogueProviderFilter,
 } from '../../lib/api';
-import {
-  dedupeTracksBySongIdentity,
-  sortTracksByProviderPriority,
-} from '../../../shared/songDedupe';
+import { dedupeTracksBySongIdentity } from '../../../shared/songDedupe';
 import type { Album, Artist, Track } from '../../types/music';
 import { DynamicText } from '../DynamicText';
 import { SafeImage } from '../SafeImage';
@@ -119,8 +116,7 @@ export function SearchScreen() {
                 return true;
               });
             }
-            const deduped = dedupeTracksBySongIdentity(combined);
-            return provider === 'all' ? sortTracksByProviderPriority(deduped, 'all') : deduped;
+            return dedupeTracksBySongIdentity(combined);
           });
           setSourceCounts(data.sourceCounts ?? null);
           if (provider === 'all' && data.sourceCounts) {

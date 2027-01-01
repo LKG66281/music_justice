@@ -17,6 +17,13 @@ import {
 import { fetchTrackById, searchCatalogue } from '../lib/api';
 import { apiFetch, resolveApiUrl } from '../lib/apiOrigin';
 import {
+  evaluateClientConfigGate,
+  getVersionGateState,
+  hydrateNativeAppVersion,
+  subscribeVersionGate,
+  type ClientConfigGateFields,
+} from '../lib/versionGateClient';
+import {
   canUseOnDeviceYtDlp,
   isAndroidYtDlpAvailable,
   recordOnDeviceYtDlpFailure,
@@ -247,25 +254,77 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytdlpAvailableRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    apiFetch('/api/client-config')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cfg: { ytdlpAvailable?: boolean; allowOnDeviceExtractor?: boolean } | null) => {
+    let cancelled = false;
+    const stopAndClearOnLock = () => {
+      autoAdvanceSeqRef.current += 1;
+      engineRef.current?.pause();
+      ytRef.current?.stop();
+      setIsPlaying(false);
+      setIsBuffering(false);
+      setBufferedPercent(0);
+      setPositionSec(0);
+      setDurationSec(0);
+      setCurrentTrack(null);
+      setQueue([]);
+      setActiveCatalogPlaylistSource(null);
+      setFullPlayerOpen(false);
+      setPlayerError(null);
+      setSleepTimerSecLeft(null);
+      setLikedIds([]);
+      setPlaylists([]);
+      setRecentEvents([]);
+      setLocalFiles([]);
+      setTrackCache({});
+    };
+
+    if (getVersionGateState().locked) {
+      stopAndClearOnLock();
+    }
+
+    const unsubGate = subscribeVersionGate((state) => {
+      if (state.locked) {
+        stopAndClearOnLock();
+      }
+    });
+
+    (async () => {
+      const resolvedVersion = await hydrateNativeAppVersion();
+      if (cancelled) return;
+      try {
+        const r = await apiFetch('/api/client-config', { cache: 'no-store' });
+        const cfg = (r.ok ? await r.json().catch(() => null) : null) as
+          | (ClientConfigGateFields & {
+              ytdlpAvailable?: boolean;
+              allowOnDeviceExtractor?: boolean;
+            })
+          | null;
+        if (cancelled) return;
         if (cfg) {
           ytdlpAvailableRef.current = Boolean(cfg.ytdlpAvailable);
           if (typeof cfg.allowOnDeviceExtractor === 'boolean') {
             setRemoteExtractorEnabled(cfg.allowOnDeviceExtractor);
           }
+          evaluateClientConfigGate(cfg, resolvedVersion);
           return;
         }
-        return apiFetch('/api/ytdlp-audio?mode=info')
-          .then((r) => (r.ok ? r.json() : null))
-          .then((info: { ytdlpAvailable?: boolean } | null) => {
-            ytdlpAvailableRef.current = Boolean(info?.ytdlpAvailable);
-          });
-      })
-      .catch(() => {
-        ytdlpAvailableRef.current = false;
-      });
+        const infoRes = await apiFetch('/api/ytdlp-audio?mode=info');
+        const info = (infoRes.ok ? await infoRes.json().catch(() => null) : null) as {
+          ytdlpAvailable?: boolean;
+        } | null;
+        if (!cancelled) {
+          ytdlpAvailableRef.current = Boolean(info?.ytdlpAvailable);
+        }
+      } catch {
+        if (!cancelled) {
+          ytdlpAvailableRef.current = false;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubGate();
+    };
   }, []);
 
   const addLocalFiles = useCallback((tracks: Track[]) => {
@@ -1218,6 +1277,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         preserveQueue?: boolean;
       }
     ) => {
+      if (getVersionGateState().locked) return;
       if (!options?.fromRoom && broadcastLockRef.current) {
         beforePersonalPlayHandlerRef.current?.();
       }

@@ -1,12 +1,33 @@
-import { resolveApiUrl } from './apiOrigin';
+import { apiFetch, resolveApiUrl } from './apiOrigin';
+import { getVersionGateState, subscribeVersionGate } from './versionGateClient';
 
 type SocialEventCallback = (event: string, data: unknown) => void;
 
 let sharedSource: EventSource | null = null;
 const eventListeners = new Set<SocialEventCallback>();
 
+export function closeSocialEventSource(): void {
+  if (sharedSource) {
+    try {
+      sharedSource.close();
+    } catch {
+      // ignore
+    }
+    sharedSource = null;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  subscribeVersionGate((state) => {
+    if (state.locked) {
+      closeSocialEventSource();
+    }
+  });
+}
+
 function ensureEventSource(): void {
   if (typeof window === 'undefined' || sharedSource) return;
+  if (getVersionGateState().locked) return;
   try {
     sharedSource = new EventSource(resolveApiUrl('/api/social/stream'));
     sharedSource.addEventListener('social', (evt) => {
@@ -44,7 +65,7 @@ export function subscribeSocialEvents(cb: SocialEventCallback): () => void {
 }
 
 export async function socialFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(resolveApiUrl(path), {
+  const res = await apiFetch(path, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -53,7 +74,7 @@ export async function socialFetch<T>(path: string, init?: RequestInit): Promise<
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string })?.error || `Request failed (${res.status})`);
+    throw new Error((data as { error?: string; message?: string })?.error || (data as { message?: string })?.message || `Request failed (${res.status})`);
   }
   return data as T;
 }

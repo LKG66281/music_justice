@@ -1,9 +1,10 @@
 import { WifiOff, X } from 'lucide-react';
-import { Component, useCallback, useState, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AmbientCanvas } from './components/AmbientCanvas';
 import { AppDownloadBanner } from './components/AppDownloadBanner';
 import { CreateChatGroupModal } from './components/CreateChatGroupModal';
 import { FloatingAIChat } from './components/FloatingAIChat';
+import { ForceUpdateLockScreen } from './components/ForceUpdateLockScreen';
 import { FullPlayer } from './components/FullPlayer';
 import { MiniPlayer } from './components/MiniPlayer';
 import { DesktopSidebar, MobileBottomNav, MobileTopHeader } from './components/Navigation';
@@ -25,6 +26,12 @@ import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import { RoomsProvider } from './context/RoomsContext';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useWakeLock } from './hooks/useWakeLock';
+import {
+  clearClientSessionState,
+  getVersionGateState,
+  subscribeVersionGate,
+  type VersionGateLockState,
+} from './lib/versionGateClient';
 
 function AppShell() {
   const {
@@ -185,15 +192,43 @@ class AppErrorBoundary extends Component<
   }
 }
 
+function GatedAppContent() {
+  const { user, signOutUser } = useAuth();
+  const [versionGate, setVersionGate] = useState<VersionGateLockState>(() => getVersionGateState());
+
+  useEffect(() => {
+    setVersionGate(getVersionGateState());
+    return subscribeVersionGate((nextState) => {
+      setVersionGate(nextState);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!versionGate.locked) return;
+    clearClientSessionState();
+    if (user) {
+      void signOutUser().catch(() => undefined);
+    }
+  }, [versionGate.locked, user, signOutUser]);
+
+  if (versionGate.locked) {
+    return <ForceUpdateLockScreen lockState={versionGate} />;
+  }
+
+  return (
+    <ChatProvider>
+      <RoomsProvider>
+        <AppShell />
+      </RoomsProvider>
+    </ChatProvider>
+  );
+}
+
 export default function App() {
   return (
     <AppErrorBoundary>
       <PlayerProvider>
-        <ChatProvider>
-          <RoomsProvider>
-            <AppShell />
-          </RoomsProvider>
-        </ChatProvider>
+        <GatedAppContent />
       </PlayerProvider>
     </AppErrorBoundary>
   );

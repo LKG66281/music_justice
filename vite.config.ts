@@ -17,9 +17,23 @@ export default defineConfig(() => {
     }
   }
 
+  let pkgVersion = '1.0.0';
+  try {
+    const pkgRaw = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    if (pkgRaw?.version && pkgRaw.version !== '0.0.0') {
+      pkgVersion = pkgRaw.version;
+    }
+  } catch {
+    // fallback to 1.0.0
+  }
+  const appVersion = String(process.env.VITE_APP_VERSION || pkgVersion || '1.0.0').trim();
+
   return {
     define: {
       __LOCAL_FIREBASE_CONFIG__: JSON.stringify(localFirebaseConfig),
+      __APP_VERSION__: JSON.stringify(appVersion),
     },
     plugins: [
       react(),

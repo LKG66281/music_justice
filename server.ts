@@ -46,6 +46,14 @@ import {
 } from './server/trackAdapter.ts';
 import { LocalSocialStore } from './server/socialStore.ts';
 import { runMusicAssistant, runPickTrackWithAI } from './server/geminiAssistant.ts';
+import {
+  compareSemver,
+  isVersionBelowMinimum,
+  isVersionGateExemptPath,
+  normalizeSemver,
+  sanitizeUpdateUrl,
+  type ClientConfigUpdateUrls,
+} from './shared/versionGate.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -212,11 +220,73 @@ async function createServer() {
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Range');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type,Authorization,Range,X-App-Version,X-Platform'
+      );
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range,Accept-Ranges,Content-Length');
     }
     if (req.method === 'OPTIONS' && req.path.startsWith('/api/')) {
       res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  const getServerVersionGate = (req?: Request) => {
+    const minSupportedVersion = normalizeSemver(process.env.MIN_SUPPORTED_VERSION) || '1.0.0';
+    const rawLatest = normalizeSemver(process.env.LATEST_APP_VERSION) || minSupportedVersion;
+    const latestVersion =
+      compareSemver(rawLatest, minSupportedVersion) >= 0 ? rawLatest : minSupportedVersion;
+
+    const updateUrls: ClientConfigUpdateUrls = {
+      androidApk: sanitizeUpdateUrl(process.env.ANDROID_APK_URL),
+      androidStore: sanitizeUpdateUrl(process.env.ANDROID_STORE_URL),
+      iosStore: sanitizeUpdateUrl(process.env.IOS_STORE_URL),
+      desktop: sanitizeUpdateUrl(
+        process.env.DESKTOP_UPDATE_URL ||
+          process.env.WINDOWS_APP_URL ||
+          process.env.MACOS_APP_URL ||
+          process.env.LINUX_APP_URL
+      ),
+    };
+
+    const rawClientVersion = req ? String(req.headers['x-app-version'] || '').trim() : '';
+    const currentVersion = normalizeSemver(rawClientVersion);
+    const platform = req ? String(req.headers['x-platform'] || '').trim() || null : null;
+    const forceBlocking = process.env.FORCE_UPDATE_BLOCKING === '1';
+    const belowMinimum = Boolean(currentVersion) && isVersionBelowMinimum(currentVersion, minSupportedVersion);
+    const blocking = forceBlocking || belowMinimum;
+
+    return {
+      minSupportedVersion,
+      latestVersion,
+      currentVersion,
+      platform,
+      blocking,
+      updateUrls,
+    };
+  };
+
+  // Enforce mandatory HTTP 426 Upgrade Required on outdated client versions (except exempt config & health endpoints)
+  app.use((req: Request, res: Response, next) => {
+    if (req.method === 'OPTIONS' || !req.path.startsWith('/api/') || isVersionGateExemptPath(req.path)) {
+      next();
+      return;
+    }
+    const gate = getServerVersionGate(req);
+    if (gate.blocking) {
+      res.status(426).json({
+        ok: false,
+        code: 'UPGRADE_REQUIRED',
+        blocking: true,
+        minSupportedVersion: gate.minSupportedVersion,
+        latestVersion: gate.latestVersion,
+        currentVersion: gate.currentVersion,
+        platform: gate.platform,
+        updateUrls: gate.updateUrls,
+        message: `App version ${gate.currentVersion || 'unknown'} is no longer supported. Update to ${gate.minSupportedVersion} or newer to continue.`,
+      });
       return;
     }
     next();
@@ -244,35 +314,30 @@ async function createServer() {
     });
   });
 
-  app.get('/api/client-config', async (_req: Request, res: Response) => {
+  app.get('/api/client-config', async (req: Request, res: Response) => {
     const tools = await detectMediaTools().catch(() => ({
       ytdlpPath: null,
       aria2cPath: null,
       downloader: 'none',
       cookiesPath: null,
     }));
-    const safeHttps = (raw?: string): string | null => {
-      const trimmed = String(raw || '').trim();
-      if (!trimmed || !/^https:\/\//i.test(trimmed)) return null;
-      try {
-        const parsed = new URL(trimmed);
-        return parsed.protocol === 'https:' ? parsed.toString() : null;
-      } catch {
-        return null;
-      }
-    };
+    const gate = getServerVersionGate(req);
     res.json({
       ok: true,
       ytdlpAvailable: Boolean(tools.ytdlpPath),
       allowOnDeviceExtractor: process.env.DISABLE_ON_DEVICE_YTDLP !== '1',
       latestYtDlpChannel: 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest',
       minSupportedAndroidExtractor: '0.18.1',
+      minSupportedVersion: gate.minSupportedVersion,
+      latestVersion: gate.latestVersion,
+      blocking: gate.blocking,
+      updateUrls: gate.updateUrls,
       downloads: {
-        android: safeHttps(process.env.ANDROID_APK_URL),
-        windows: safeHttps(process.env.WINDOWS_APP_URL),
-        macos: safeHttps(process.env.MACOS_APP_URL),
-        ios: safeHttps(process.env.IOS_APP_URL),
-        linux: safeHttps(process.env.LINUX_APP_URL),
+        android: gate.updateUrls.androidApk || gate.updateUrls.androidStore,
+        windows: sanitizeUpdateUrl(process.env.WINDOWS_APP_URL) || gate.updateUrls.desktop,
+        macos: sanitizeUpdateUrl(process.env.MACOS_APP_URL) || gate.updateUrls.desktop,
+        ios: gate.updateUrls.iosStore || sanitizeUpdateUrl(process.env.IOS_APP_URL),
+        linux: sanitizeUpdateUrl(process.env.LINUX_APP_URL) || gate.updateUrls.desktop,
       },
     });
   });

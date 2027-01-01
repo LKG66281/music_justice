@@ -1,3 +1,6 @@
+import { getPlatformHeaderValue } from './platformDetect';
+import { getClientAppVersion, triggerVersionGateLock } from './versionGateClient';
+
 const STORAGE_KEY = 'justice_api_base_url';
 
 export interface RuntimeOriginSignals {
@@ -87,23 +90,66 @@ export function setRuntimeApiBaseUrl(url: string): string {
   return normalized;
 }
 
-export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  try {
-    if (typeof input === 'string' && input.startsWith('/api/')) {
-      return fetch(resolveApiUrl(input), init);
-    }
-    if (
-      typeof window !== 'undefined' &&
-      input instanceof URL &&
-      input.origin === window.location.origin &&
-      input.pathname.startsWith('/api/')
-    ) {
-      return fetch(resolveApiUrl(`${input.pathname}${input.search}`), init);
-    }
-  } catch {
-    // Fall through to native fetch
+function buildVersionedRequestInit(init?: RequestInit): RequestInit {
+  const headers = new Headers(init?.headers);
+  if (!headers.has('X-App-Version')) {
+    headers.set('X-App-Version', getClientAppVersion());
   }
-  return fetch(input, init);
+  if (!headers.has('X-Platform')) {
+    headers.set('X-Platform', getPlatformHeaderValue());
+  }
+  return {
+    ...init,
+    headers,
+  };
+}
+
+function isApiTargetInput(input: RequestInfo | URL): string | null {
+  if (typeof input === 'string') {
+    if (input.startsWith('/api/')) return resolveApiUrl(input);
+    const base = getApiBaseUrl();
+    if (base && input.startsWith(`${base}/api/`)) return input;
+    return null;
+  }
+  if (typeof window !== 'undefined' && input instanceof URL) {
+    if (input.origin === window.location.origin && input.pathname.startsWith('/api/')) {
+      return resolveApiUrl(`${input.pathname}${input.search}`);
+    }
+    const base = getApiBaseUrl();
+    if (base && input.origin === base && input.pathname.startsWith('/api/')) {
+      return input.toString();
+    }
+  }
+  return null;
+}
+
+async function interceptVersionGateResponse(response: Response): Promise<Response> {
+  if (response.status === 426) {
+    try {
+      const payload = await response.clone().json().catch(() => null);
+      if (payload && typeof payload === 'object') {
+        triggerVersionGateLock({
+          ...(payload as Record<string, unknown>),
+          reason: 'http_426',
+        });
+      } else {
+        triggerVersionGateLock({ reason: 'http_426' });
+      }
+    } catch {
+      triggerVersionGateLock({ reason: 'http_426' });
+    }
+  }
+  return response;
+}
+
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const resolvedApiUrl = isApiTargetInput(input);
+  if (resolvedApiUrl !== null) {
+    const response = await fetch(resolvedApiUrl, buildVersionedRequestInit(init));
+    return interceptVersionGateResponse(response);
+  }
+  const response = await fetch(input, init);
+  return interceptVersionGateResponse(response);
 }
 
 let fetchBridgeInstalled = false;
@@ -129,24 +175,28 @@ export function installApiOriginFetchBridge(targetWindow?: {
     }
 
     const nativeFetch = win.fetch.bind(win);
-    const bridgedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const bridgedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       try {
         if (typeof input === 'string' && input.startsWith('/api/')) {
           const rewritten = resolveApiUrl(input);
-          if (rewritten !== input) return nativeFetch(rewritten, init);
-        } else if (
+          const response = await nativeFetch(rewritten, buildVersionedRequestInit(init));
+          return interceptVersionGateResponse(response);
+        }
+        if (
           input instanceof URL &&
           win.location?.origin &&
           input.origin === win.location.origin &&
           input.pathname.startsWith('/api/')
         ) {
           const rewritten = resolveApiUrl(`${input.pathname}${input.search}`);
-          if (rewritten !== `${input.pathname}${input.search}`) return nativeFetch(rewritten, init);
+          const response = await nativeFetch(rewritten, buildVersionedRequestInit(init));
+          return interceptVersionGateResponse(response);
         }
       } catch {
         // Fall through to native fetch
       }
-      return nativeFetch(input, init);
+      const response = await nativeFetch(input, init);
+      return interceptVersionGateResponse(response);
     };
 
     Object.defineProperty(win, 'fetch', {

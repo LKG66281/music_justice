@@ -20,6 +20,8 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_APP_ID?: string;
   readonly VITE_FIREBASE_MEASUREMENT_ID?: string;
   readonly VITE_FIREBASE_DATABASE_ID?: string;
+  readonly VITE_APP_VERSION?: string;
+  readonly VITE_API_BASE_URL?: string;
 }
 
 interface ImportMeta {
@@ -27,3 +29,4 @@ interface ImportMeta {
 }
 
 declare const __LOCAL_FIREBASE_CONFIG__: LocalFirebaseConfig | null;
+declare const __APP_VERSION__: string;

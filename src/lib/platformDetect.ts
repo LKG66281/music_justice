@@ -1,6 +1,7 @@
 export type AppRuntime =
   | 'native_android'
   | 'native_ios'
+  | 'desktop_tauri'
   | 'desktop_electron'
   | 'pwa_standalone'
   | 'browser';
@@ -14,6 +15,7 @@ export interface PlatformDetectionSignals {
   isCapacitorNative?: boolean;
   capacitorPlatform?: string;
   hasAndroidBridge?: boolean;
+  isTauri?: boolean;
   isElectron?: boolean;
   isStandalonePwa?: boolean;
   origin?: string;
@@ -58,6 +60,7 @@ const OS_LABELS: Record<DeviceOS, string> = {
 const RUNTIME_LABELS: Record<AppRuntime, string> = {
   native_android: 'Android App',
   native_ios: 'iOS App',
+  desktop_tauri: 'Desktop App (Tauri)',
   desktop_electron: 'Desktop App',
   pwa_standalone: 'Installed Web App',
   browser: 'Web Browser',
@@ -101,6 +104,8 @@ export function detectRuntimePlatform(signals?: PlatformDetectionSignals): Detec
         Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
         KovaAndroidYtDlp?: unknown;
         JusticeAndroidYtDlp?: unknown;
+        __TAURI_INTERNALS__?: unknown;
+        __TAURI__?: unknown;
         process?: { versions?: { electron?: string } };
       })
     : null;
@@ -127,6 +132,10 @@ export function detectRuntimePlatform(signals?: PlatformDetectionSignals): Detec
     }
   }
 
+  const isTauri =
+    signals?.isTauri ??
+    Boolean(win?.__TAURI_INTERNALS__ || win?.__TAURI__ || /^tauri:\/\//i.test(origin) || /^https?:\/\/tauri\.localhost/i.test(origin));
+
   const isElectron =
     signals?.isElectron ??
     Boolean(win?.process?.versions?.electron || /\bElectron\/\d+/i.test(ua));
@@ -149,6 +158,8 @@ export function detectRuntimePlatform(signals?: PlatformDetectionSignals): Detec
     runtime = 'native_ios';
   } else if (/^capacitor:\/\//i.test(origin)) {
     runtime = os === 'ios' ? 'native_ios' : 'native_android';
+  } else if (isTauri) {
+    runtime = 'desktop_tauri';
   } else if (isElectron) {
     runtime = 'desktop_electron';
   } else if (isStandalonePwa) {
@@ -162,6 +173,21 @@ export function detectRuntimePlatform(signals?: PlatformDetectionSignals): Detec
     osLabel: OS_LABELS[os],
     runtimeLabel: RUNTIME_LABELS[runtime],
   };
+}
+
+export function getPlatformHeaderValue(signals?: PlatformDetectionSignals): string {
+  const detected = detectRuntimePlatform(signals);
+  if (detected.runtime === 'native_android') return 'android';
+  if (detected.runtime === 'native_ios') return 'ios';
+  if (detected.runtime === 'desktop_tauri' || detected.runtime === 'desktop_electron') {
+    if (detected.os === 'windows') return 'desktop-windows';
+    if (detected.os === 'macos') return 'desktop-macos';
+    if (detected.os === 'linux') return 'desktop-linux';
+    return 'desktop';
+  }
+  if (detected.os === 'android') return 'web-android';
+  if (detected.os === 'ios') return 'web-ios';
+  return 'web';
 }
 
 export function getEnvDownloadLinks(): PlatformDownloadLinks {

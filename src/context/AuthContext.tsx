@@ -274,8 +274,18 @@ function FirebaseAuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code || '')
+          : '';
       const msg = error instanceof Error ? error.message : 'Google sign-in failed.';
-      if (!msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname || window.location.origin : 'this domain';
+        const projectId = auth?.app?.options?.projectId || 'your Firebase project';
+        setAuthError(
+          `Domain "${host}" is not authorized in Firebase Auth (${projectId}). Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
       }
     } finally {

@@ -9,3 +9,5 @@ base_repos
 .playwright-cli
 .playwright-verify
 *.log
+android
+ios

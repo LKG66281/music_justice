@@ -1,0 +1,84 @@
+appId: com.xeno.kova
+productName: KOVA
+copyright: Copyright © 2026 xeno
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+publish: null
+directories:
+  output: dist-desktop
+extraMetadata:
+  name: kova
+  main: electron/main.cjs
+  description: KOVA Standalone Studio Music Player by xeno
+  author:
+    name: xeno
+    email: harshthakur750556@gmail.com
+files:
+  - electron/**/*
+  - build/icons/icon.ico
+  - build/icons/icon.png
+  - public/pwa-192x192.png
+  - public/pwa-512x512.png
+  - package.json
+  - "!node_modules/**/*"
+  - "!.next/**/*"
+  - "!dist-standalone/**/*"
+  - "!dist-mobile/**/*"
+  - "!out/**/*"
+  - "!android/**/*"
+  - "!.playwright-cli/**/*"
+extraResources:
+  - from: dist-standalone
+    to: standalone
+    filter:
+      - "**/*"
+  - from: build/icons
+    to: icons
+    filter:
+      - icon.ico
+      - icon.png
+win:
+  icon: build/icons/icon.ico
+  requestedExecutionLevel: asInvoker
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: KOVA
+  installerIcon: build/icons/icon.ico
+  uninstallerIcon: build/icons/icon.ico
+  artifactName: KOVA-Setup-v${version}.exe
+portable:
+  artifactName: KOVA-Portable-v${version}.exe
+linux:
+  icon: build/icons/linux
+  executableName: kova
+  category: AudioVideo;Audio;Player;
+  maintainer: xeno <harshthakur750556@gmail.com>
+  vendor: xeno
+  synopsis: KOVA Standalone Music Player
+  description: Standalone cross-platform studio music player with embedded backend, streaming, synced lyrics, infinite mixes, and cloud sync.
+  desktop:
+    entry:
+      Name: KOVA
+      GenericName: Music Player
+      Comment: Standalone Studio Music Player by xeno
+      StartupWMClass: KOVA
+      Terminal: "false"
+      Categories: AudioVideo;Audio;Player;
+  target:
+    - target: deb
+      arch:
+        - x64
+  artifactName: KOVA-linux-amd64-v${version}.deb

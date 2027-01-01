@@ -1,0 +1,916 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@source "../app";
+@source "../components";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Clean Airy Light Theme (opt-in) */
+:root {
+  --font-doto: 'Silkscreen', ui-monospace, SFMono-Regular, monospace;
+  --font-calligraphy: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-shoulders: 'Oswald', ui-sans-serif, system-ui, sans-serif;
+  --font-editorial: 'Newsreader', Georgia, Cambria, 'Times New Roman', serif;
+  --font-sans: 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --kova-bg: #f7f6f3;
+  --kova-surface: #ffffff;
+  --kova-surface-alt: #eeede9;
+  --kova-glass: #f7f6f3;
+  --kova-glass-strong: #ffffff;
+  --kova-glass-panel: #faf9f6;
+  --kova-glass-deck: #ffffff;
+  --kova-glass-border: rgba(20, 20, 19, 0.12);
+  --kova-glass-border-hover: rgba(20, 20, 19, 0.22);
+  --kova-line: rgba(20, 20, 19, 0.10);
+  --kova-text: #141413;
+  --kova-muted: #504f4b;
+  --kova-signal: #c2552d;
+  --kova-signal-text: #9c411f;
+  --kova-on-signal: #ffffff;
+  --kova-glow-a: rgba(194, 85, 45, 0.09);
+  --kova-glow-b: rgba(20, 20, 19, 0.04);
+  --kova-disp: #efeee9;
+  --kova-radius-card: 1.15rem;
+  --kova-radius-panel: 1rem;
+  --kova-radius-control: 9999px;
+}
+
+/* Matte Obsidian Dark Theme (default — black, crisp white, restrained warm orange) */
+.dark {
+  --kova-bg: #0b0b0c;
+  --kova-surface: #141416;
+  --kova-surface-alt: #1d1d20;
+  --kova-glass: #141416;
+  --kova-glass-strong: #1a1a1d;
+  --kova-glass-panel: #0e0e11;
+  --kova-glass-deck: #101012;
+  --kova-glass-border: rgba(255, 255, 255, 0.11);
+  --kova-glass-border-hover: rgba(255, 255, 255, 0.20);
+  --kova-line: rgba(255, 255, 255, 0.10);
+  --kova-text: #f5f4f0;
+  --kova-muted: #b1b0b8;
+  --kova-signal: #e86f3f;
+  --kova-signal-text: #f08b5f;
+  --kova-on-signal: #111113;
+  --kova-glow-a: rgba(232, 111, 63, 0.10);
+  --kova-glow-b: rgba(245, 244, 240, 0.04);
+  --kova-disp: #101012;
+}
+
+/* Strictly preserve original visual theme on Home Hero Banner, Full-Screen Music Control & OLED Deck */
+.kova-preserve-theme {
+  --kova-bg: #f6f7fb;
+  --kova-surface: #ffffff;
+  --kova-surface-alt: #eef1f7;
+  --kova-glass: #f6f7fb;
+  --kova-glass-strong: #ffffff;
+  --kova-glass-panel: #f4f6fa;
+  --kova-glass-deck: #ffffff;
+  --kova-glass-border: rgba(15, 23, 42, 0.11);
+  --kova-glass-border-hover: rgba(15, 23, 42, 0.20);
+  --kova-line: rgba(15, 23, 42, 0.10);
+  --kova-text: #111827;
+  --kova-muted: #4b5563;
+  --kova-signal: #e5531a;
+  --kova-signal-text: #c2410c;
+  --kova-on-signal: #ffffff;
+  --kova-glow-a: rgba(229, 83, 26, 0.12);
+  --kova-glow-b: rgba(56, 189, 248, 0.14);
+  --kova-disp: #f1f4f9;
+  --kova-radius-card: 1.5rem;
+  --kova-radius-panel: 1rem;
+  --kova-radius-control: 9999px;
+}
+
+.dark .kova-preserve-theme {
+  --kova-bg: #090b12;
+  --kova-surface: #121520;
+  --kova-surface-alt: #1a1e2e;
+  --kova-glass: #141722;
+  --kova-glass-strong: #1c2131;
+  --kova-glass-panel: #0f121b;
+  --kova-glass-deck: #0d1018;
+  --kova-glass-border: rgba(255, 255, 255, 0.12);
+  --kova-glass-border-hover: rgba(255, 255, 255, 0.22);
+  --kova-line: rgba(255, 255, 255, 0.11);
+  --kova-text: #f3f5fa;
+  --kova-muted: #b0b8cc;
+  --kova-signal: #ff6b35;
+  --kova-signal-text: #ff8c61;
+  --kova-on-signal: #0b0d12;
+  --kova-glow-a: rgba(255, 107, 53, 0.18);
+  --kova-glow-b: rgba(56, 189, 248, 0.14);
+  --kova-disp: #0d1018;
+}
+
+/* Scoped YT Music Cover-to-Black Surface Tokens (preserves user theme --kova-signal accent) */
+.kova-cover-fade-surface {
+  --kova-surface: #121216;
+  --kova-surface-alt: #1f1f26;
+  --kova-glass: #16161b;
+  --kova-glass-strong: #202026;
+  --kova-glass-panel: #0c0c0f;
+  --kova-glass-deck: #070709;
+  --kova-glass-border: rgba(255, 255, 255, 0.15);
+  --kova-glass-border-hover: rgba(255, 255, 255, 0.28);
+  --kova-line: rgba(255, 255, 255, 0.14);
+  --kova-text: #ffffff;
+  --kova-muted: #c8c8d0;
+  --kova-signal-text: #f5f5f7;
+}
+
+/* Global Interface Skin Corner Geometry (excludes miniature previews & preserved hero/player surfaces) */
+:root[data-skin] .rounded-3xl:not([data-skin-preview]):not([data-skin-preview] *):not(.kova-preserve-theme):not(.kova-preserve-theme *) {
+  border-radius: var(--kova-radius-card);
+}
+
+:root[data-skin] .rounded-2xl:not([data-skin-preview]):not([data-skin-preview] *):not(.kova-preserve-theme):not(.kova-preserve-theme *) {
+  border-radius: var(--kova-radius-panel);
+}
+
+:root[data-skin="swiss_monolith"] .rounded-xl:not([data-skin-preview]):not([data-skin-preview] *):not(.kova-preserve-theme):not(.kova-preserve-theme *),
+:root[data-skin="nocturne_prism"] .rounded-xl:not([data-skin-preview]):not([data-skin-preview] *):not(.kova-preserve-theme):not(.kova-preserve-theme *) {
+  border-radius: var(--kova-radius-control);
+}
+
+:root[data-skin="swiss_monolith"] :is(button, a)[class*="px-"].rounded-full:not([data-skin-preview]):not([data-skin-preview] *):not(.kova-preserve-theme):not(.kova-preserve-theme *),
+:root[data-skin="nocturne_prism"] :is(button, a)[class*="px-"].rounded-full:not([data-skin-preview]):not([data-skin-preview] *):not(.kova-preserve-theme):not(.kova-preserve-theme *) {
+  border-radius: var(--kova-radius-control);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--kova-bg);
+    color: var(--kova-text);
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    overflow-x: hidden;
+    transition: background-color 180ms ease, color 140ms ease;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  * {
+    border-color: var(--kova-line);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.24) transparent;
+  }
+
+  .dark * {
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.28);
+    border-radius: 9999px;
+  }
+
+  .dark ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .dark ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+}
+
+.font-doto {
+  font-family: var(--font-doto), var(--font-mono), monospace;
+}
+
+.font-calligraphy {
+  font-family: var(--font-calligraphy), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.font-shoulders {
+  font-family: var(--font-shoulders), var(--font-sans), sans-serif;
+}
+
+.font-editorial {
+  font-family: var(--font-editorial), Georgia, Cambria, 'Times New Roman', serif;
+}
+
+.font-mono {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Restrained warm matte outline for active track card (zero neon) */
+.kova-active-card-glow {
+  border-color: rgba(232, 111, 63, 0.58) !important;
+  box-shadow: 0 0 0 1px rgba(232, 111, 63, 0.16), 0 10px 24px -10px rgba(0, 0, 0, 0.65);
+}
+
+/* Crisp subtle rim highlight for active artist portraits */
+.kova-artist-halo {
+  box-shadow: 0 0 0 1.5px rgba(232, 111, 63, 0.42), 0 12px 26px -10px rgba(0, 0, 0, 0.55);
+}
+
+/* Delicate pure-CSS winter snow piling accent on top edge of buttons and bars */
+.kova-snow-pill {
+  position: relative;
+}
+.kova-snow-pill::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 10%;
+  right: 10%;
+  height: 5px;
+  pointer-events: none;
+  border-radius: 9999px;
+  background:
+    radial-gradient(ellipse 26% 100% at 18% 72%, rgba(255, 255, 255, 0.94) 0%, rgba(235, 241, 248, 0.85) 68%, transparent 72%),
+    radial-gradient(ellipse 32% 100% at 52% 62%, rgba(255, 255, 255, 0.97) 0%, rgba(232, 240, 248, 0.88) 70%, transparent 74%),
+    radial-gradient(ellipse 24% 100% at 82% 76%, rgba(255, 255, 255, 0.90) 0%, rgba(226, 236, 246, 0.78) 66%, transparent 70%);
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
+  z-index: 2;
+}
+.kova-snow-bar {
+  position: relative;
+}
+.kova-snow-bar::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 4%;
+  right: 4%;
+  height: 6px;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 14% 95% at 9% 78%, rgba(255, 255, 255, 0.86) 0%, rgba(226, 236, 246, 0.66) 65%, transparent 70%),
+    radial-gradient(ellipse 18% 100% at 28% 68%, rgba(255, 255, 255, 0.92) 0%, rgba(230, 239, 248, 0.72) 68%, transparent 72%),
+    radial-gradient(ellipse 16% 90% at 51% 74%, rgba(255, 255, 255, 0.84) 0%, rgba(224, 234, 244, 0.64) 66%, transparent 70%),
+    radial-gradient(ellipse 20% 100% at 74% 66%, rgba(255, 255, 255, 0.92) 0%, rgba(228, 238, 248, 0.72) 68%, transparent 72%),
+    radial-gradient(ellipse 14% 92% at 91% 78%, rgba(255, 255, 255, 0.86) 0%, rgba(226, 236, 246, 0.64) 66%, transparent 70%);
+  z-index: 2;
+}
+
+/* Smooth Compositor Keyframes */
+@keyframes rv-focus {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kova-ice-shimmer {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.04) rotate(8deg);
+  }
+}
+
+@keyframes kova-spark-pulse {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.kova-spark-mark {
+  animation: kova-spark-pulse 4s ease-in-out infinite;
+}
+
+.kova-rv-focus {
+  animation: rv-focus 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-ice-crystal {
+  animation: kova-ice-shimmer 7s ease-in-out infinite;
+}
+
+@keyframes kova-repeat-pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes kova-repeat-hold-fill {
+  0% {
+    stroke-dashoffset: 100.53;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.kova-repeat-sheet {
+  animation: kova-repeat-pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-repeat-hold-ring {
+  animation: kova-repeat-hold-fill 0.38s linear forwards;
+}
+
+@keyframes kova-backdrop-enter {
+  0% {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes kova-backdrop-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, -1.2%, 0) scale(1.045);
+  }
+}
+
+@keyframes kova-blur-seam-breathe {
+  0% {
+    opacity: 0.78;
+    transform: translate3d(0, 4px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1.1);
+  }
+}
+
+.kova-backdrop-enter {
+  animation: kova-backdrop-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kova-backdrop-drift {
+  animation: kova-backdrop-drift 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.kova-blur-seam-breathe {
+  animation: kova-blur-seam-breathe 7.5s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.kova-backdrop-paused {
+  animation-play-state: paused;
+}
+
+/* Kova Header Morph Player & Orbiting Repeat Controls Modal */
+@property --kp-a {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+:root {
+  --kp-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --kp-pop: cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+@keyframes kp-bob {
+  to {
+    transform: translate3d(0, -2.5px, 0) rotate(-14deg);
+  }
+}
+
+@keyframes kp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kp-in {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.kp-fab-note {
+  transition: transform 0.4s var(--kp-pop);
+}
+
+.kp-playing .kp-fab-note {
+  animation: kp-bob 0.6s ease-in-out infinite alternate;
+}
+
+.kp-dock-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  width: 100%;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 25;
+  transition:
+    grid-template-rows 0.34s var(--kp-ease),
+    opacity 0.2s ease,
+    visibility 0s 0.34s;
+}
+
+.kp-dock-slot.kp-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows 0.38s var(--kp-ease),
+    opacity 0.16s ease,
+    visibility 0s;
+}
+
+.kp-dock-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.kp-dock-pad {
+  padding: 0 0 14px;
+}
+
+.kp-pill {
+  position: relative;
+  margin-left: auto;
+  width: min(396px, 100%);
+  overflow: hidden;
+  border-radius: 34px;
+  background: var(--kova-surface);
+  color: var(--kova-text);
+  border: 1px solid var(--kova-glass-border);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
+  transform-origin: calc(100% - 32px) 28px;
+  transform: translate3d(0, -10px, 0) scale(0.92);
+  opacity: 0;
+  transition:
+    transform 0.32s var(--kp-ease),
+    opacity 0.18s ease,
+    border-radius 0.32s var(--kp-ease);
+}
+
+.kp-open .kp-pill {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+}
+
+.kp-full .kp-pill {
+  border-radius: 28px;
+}
+
+.kp-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  flex: none;
+  overflow: hidden;
+  transition: width 0.28s var(--kp-ease), height 0.28s var(--kp-ease);
+}
+
+.kp-full .kp-art {
+  width: 64px;
+  height: 64px;
+}
+
+.kp-mini-group {
+  display: flex;
+  align-items: center;
+}
+
+.kp-big-group {
+  display: none;
+  align-items: center;
+}
+
+.kp-full .kp-mini-group {
+  display: none;
+}
+
+.kp-full .kp-big-group {
+  display: flex;
+}
+
+.kp-more-wrap {
+  max-height: 0px;
+  opacity: 0;
+  overflow: hidden;
+  transition:
+    max-height 0.34s var(--kp-ease),
+    opacity 0.2s ease;
+}
+
+.kp-full .kp-more-wrap {
+  max-height: 680px;
+  opacity: 1;
+  transition:
+    max-height 0.38s var(--kp-ease),
+    opacity 0.26s ease 0.05s;
+}
+
+.kp-more-inner {
+  min-height: 0;
+}
+
+.kp-queue-wrap {
+  max-height: 0px;
+  opacity: 0;
+  overflow: hidden;
+  transition:
+    max-height 0.28s var(--kp-ease),
+    opacity 0.18s ease;
+}
+
+.kp-queue-open .kp-queue-wrap {
+  max-height: 270px;
+  opacity: 1;
+  transition:
+    max-height 0.32s var(--kp-ease),
+    opacity 0.24s ease 0.04s;
+}
+
+.kp-queue-inner {
+  min-height: 0;
+}
+
+.kp-badge {
+  position: absolute;
+  right: -2px;
+  top: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 9px;
+  background: var(--kova-signal);
+  color: var(--kova-on-signal);
+  font: 700 9.5px/15px ui-monospace, SFMono-Regular, monospace;
+  transform: scale(0);
+  transition: transform 0.3s var(--kp-pop);
+}
+
+.kp-rep-on .kp-badge-show {
+  transform: scale(1);
+}
+
+.kp-rep::after {
+  content: '';
+  position: absolute;
+  inset: 2px -2px;
+  border-radius: 50%;
+  background: rgba(232, 111, 66, 0.24);
+  transform: scale(0);
+  z-index: -1;
+}
+
+.kp-rep.kp-hold::after {
+  transform: scale(1.22);
+  transition: transform 0.45s linear;
+}
+
+.kp-inf .kp-rep-icon {
+  animation: kp-spin 3.2s linear infinite;
+}
+
+.kp-q-chevron {
+  transition: transform 0.32s var(--kp-ease);
+}
+
+.kp-queue-open .kp-q-chevron {
+  transform: rotate(180deg);
+}
+
+.kp-queue-item {
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.kp-gallery-3d {
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.kp-gallery-3d::-webkit-scrollbar {
+  display: none;
+}
+
+.kp-cover-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0) 26%,
+    rgba(255, 255, 255, 0.14) 49%,
+    rgba(255, 255, 255, 0.04) 55%,
+    rgba(255, 255, 255, 0) 76%
+  );
+}
+
+.kp-cover-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #000000;
+  will-change: opacity;
+}
+
+.kp-cover-reflection {
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  opacity: 0.42;
+}
+
+.kp-cover-reflection-fade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.34) 0%,
+    rgba(0, 0, 0, 0.78) 54%,
+    #000000 96%
+  );
+}
+
+.kp-cover-playing-float {
+  animation: kp-cover-float 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes kp-cover-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+.kp-gallery-title-in {
+  animation: kp-title-slide 0.28s var(--kp-ease) both;
+}
+
+@keyframes kp-title-slide {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-cover-playing-float,
+  .kp-gallery-title-in {
+    animation: none;
+  }
+}
+
+.kp-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+  padding: 96px 14px 20px;
+  background: rgba(0, 0, 0, 0.68);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.25s, visibility 0s 0.25s;
+}
+
+.kp-modal.kp-modal-show {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.25s, visibility 0s;
+}
+
+.kp-modal-box {
+  position: relative;
+  width: 100%;
+  max-width: 380px;
+  padding: 20px 16px;
+  border-radius: 32px;
+  overflow: hidden;
+  background: var(--kova-surface);
+  border: 1px solid var(--kova-glass-border);
+  color: var(--kova-text);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+  transform: scale(0.82);
+  transition: transform 0.42s var(--kp-pop);
+}
+
+.kp-modal-show .kp-modal-box {
+  transform: scale(1);
+}
+
+.kp-modal-box.kp-forever {
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+html.light .kp-modal-box.kp-forever {
+  border-color: rgba(24, 24, 27, 0.22);
+}
+
+.kp-seg-thumb {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: calc(5px + var(--kp-m, 0) * (100% - 10px) / 3);
+  width: calc((100% - 10px) / 3);
+  border-radius: 99px;
+  background: var(--kova-signal);
+  transition: left 0.4s var(--kp-pop);
+}
+
+.kp-fill {
+  left: 7px;
+  top: 8px;
+  bottom: 8px;
+  width: calc(58px + (100% - 72px) * var(--kp-p, 0));
+  border-radius: 99px;
+  background: var(--kova-signal);
+  transition: width 0.35s var(--kp-pop);
+}
+
+.kp-knob {
+  left: calc(36px + (100% - 72px) * var(--kp-p, 0));
+  top: 6px;
+  width: 60px;
+  height: 60px;
+  margin-left: -30px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #111111;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  transition: left 0.35s var(--kp-pop), transform 0.2s var(--kp-pop);
+}
+
+.kp-drag .kp-fill,
+.kp-drag .kp-knob {
+  transition: none;
+}
+
+.kp-drag .kp-knob {
+  transform: scale(1.12);
+}
+
+.kp-forever .kp-fill {
+  background: #ffffff;
+}
+
+html.light .kp-forever .kp-fill {
+  background: #18181b;
+}
+
+.kp-forever .kp-knob {
+  font-size: 26px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+/* Strictly-contained threaded Möbius-to-infinity canvas overlay inside the Repeat Controls box */
+.kp-inf-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  border-radius: inherit;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.16s linear;
+}
+
+.kp-inf-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 90% 85% at 50% 50%,
+    rgba(10, 10, 10, 0.96) 0%,
+    rgba(10, 10, 10, 0.9) 100%
+  );
+}
+
+html.light .kp-inf-veil {
+  background: radial-gradient(
+    ellipse 90% 85% at 50% 50%,
+    rgba(255, 255, 255, 0.97) 0%,
+    rgba(248, 247, 244, 0.92) 100%
+  );
+}
+
+.kp-inf-canvas {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kova-repeat-sheet,
+  .kova-repeat-hold-ring,
+  .kova-backdrop-enter,
+  .kova-backdrop-drift,
+  .kova-blur-seam-breathe {
+    animation: none;
+  }
+}
+
+/* Lightweight rendering utilities for older / low-end GPUs */
+.kova-cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+/* Cap extreme GPU backdrop blurs globally so mid-range mobile & integrated GPUs stay silky smooth */
+.backdrop-blur-2xl,
+.backdrop-blur-3xl {
+  --tw-backdrop-blur: blur(6px);
+}
+
+.backdrop-blur-xl {
+  --tw-backdrop-blur: blur(4px);
+}
+
+.backdrop-blur-md {
+  --tw-backdrop-blur: blur(3px);
+}
+
+@media (max-width: 768px) {
+  .backdrop-blur-2xl,
+  .backdrop-blur-3xl,
+  .backdrop-blur-xl,
+  .backdrop-blur-md {
+    --tw-backdrop-blur: blur(2px);
+  }
+}
+
+.kova-perf-lite .backdrop-blur-2xl,
+.kova-perf-lite .backdrop-blur-3xl,
+.kova-perf-lite .backdrop-blur-xl,
+.kova-perf-lite .backdrop-blur-md,
+.kova-perf-lite .backdrop-blur-sm,
+.kova-perf-lite .backdrop-blur-xs {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.kova-perf-lite .kova-ice-crystal,
+.kova-perf-lite .kova-spark-mark {
+  animation: none !important;
+}
+
+.kova-perf-lite .kova-active-card-glow {
+  box-shadow: 0 0 0 1px rgba(232, 111, 63, 0.42);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kova-rv-focus,
+  .kova-ice-crystal,
+  .kova-spark-mark {
+    animation: none !important;
+  }
+}

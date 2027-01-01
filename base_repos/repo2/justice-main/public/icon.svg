@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#0F0F12"/>
+  <rect x="20" y="20" width="472" height="472" rx="80" stroke="#2C2C36" stroke-width="6"/>
+  <!-- Corner HUD reticles -->
+  <path d="M56 108V56H108" stroke="#FF2A3B" stroke-width="10" stroke-linecap="square"/>
+  <path d="M404 56H456V108" stroke="#FF2A3B" stroke-width="10" stroke-linecap="square"/>
+  <path d="M56 404V456H108" stroke="#FF2A3B" stroke-width="10" stroke-linecap="square"/>
+  <path d="M404 456H456V404" stroke="#FF2A3B" stroke-width="10" stroke-linecap="square"/>
+  <!-- Geometric horned demon-skull crest -->
+  <g transform="translate(0, 8)">
+    <!-- Outer twin horns (sharp faceted cyber-demon silhouette) -->
+    <path d="M148 214L86 118L116 64L168 134L204 162L168 214H148Z" fill="#FF2A3B"/>
+    <path d="M116 64L168 134L154 152L108 106L116 64Z" fill="#FF5533"/>
+    <path d="M364 214L426 118L396 64L344 134L308 162L344 214H364Z" fill="#FF2A3B"/>
+    <path d="M396 64L344 134L358 152L404 106L396 64Z" fill="#FF5533"/>
+    <!-- Crest crown spike -->
+    <path d="M256 116L278 166L256 186L234 166L256 116Z" fill="#FF5533"/>
+    <!-- Skull outer armor shield -->
+    <path d="M156 196L212 168H300L356 196L378 274L340 348L306 396H206L172 348L134 274L156 196Z" fill="#16161C" stroke="#E6E6EE" stroke-width="12" stroke-linejoin="miter"/>
+    <!-- Inner crimson bevel frame -->
+    <path d="M174 212L218 190H294L338 212L356 272L324 334L296 374H216L188 334L156 272L174 212Z" fill="#0F0F12" stroke="#FF2A3B" stroke-width="6" stroke-linejoin="miter"/>
+    <!-- Slanted menacing visor eyes -->
+    <path d="M178 242L242 262L226 286L176 270L178 242Z" fill="#FF2A3B"/>
+    <path d="M188 250L228 262L222 272L188 262V250Z" fill="#FF7B54"/>
+    <path d="M334 242L270 262L286 286L336 270L334 242Z" fill="#FF2A3B"/>
+    <path d="M324 250L284 262L290 272L324 262V250Z" fill="#FF7B54"/>
+    <!-- Nasal geometric chevron -->
+    <path d="M256 282L272 308H240L256 282Z" fill="#FF5533"/>
+    <!-- Waveform jaw crest / teeth bars -->
+    <rect x="206" y="328" width="12" height="24" fill="#FF2A3B"/>
+    <rect x="228" y="320" width="12" height="40" fill="#FF5533"/>
+    <rect x="250" y="314" width="12" height="52" fill="#FF7B54"/>
+    <rect x="272" y="320" width="12" height="40" fill="#FF5533"/>
+    <rect x="294" y="328" width="12" height="24" fill="#FF2A3B"/>
+    <!-- Jaw cheek vents -->
+    <path d="M150 296L178 308" stroke="#FF5533" stroke-width="6"/>
+    <path d="M362 296L334 308" stroke="#FF5533" stroke-width="6"/>
+  </g>
+</svg>

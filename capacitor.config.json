@@ -1,0 +1,29 @@
+{
+  "appId": "com.xeno.kova",
+  "appName": "JUSTICE x KOVA",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false,
+    "allowNavigation": []
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    },
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "launchFadeOutDuration": 0,
+      "launchAutoHide": true,
+      "backgroundColor": "#0F0F12",
+      "showSpinner": false
+    }
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#0F0F12"
+  }
+}

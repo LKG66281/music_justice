@@ -1,0 +1,6 @@
+{
+  "name": "Sona",
+  "description": "AI-powered social music platform featuring modular music provider discovery, Gemini music assistance, real-time audio engine controls, collaborative rooms architecture, and adaptive visual ambiance.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

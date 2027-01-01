@@ -1,0 +1,461 @@
+{
+  "users": {
+    "sample_priya": {
+      "uid": "sample_priya",
+      "username": "priya_vibes",
+      "usernameLower": "priya_vibes",
+      "displayName": "Priya Sharma",
+      "bio": "Late-night Bollywood, acoustic covers & chill lo-fi.",
+      "favoriteArtists": [
+        "Arijit Singh",
+        "Prateek Kuhad",
+        "Shreya Ghoshal"
+      ],
+      "musicInterests": [
+        "Lo-Fi",
+        "Bollywood",
+        "Acoustic"
+      ],
+      "privacy": {
+        "shareActivity": false,
+        "shareRecentlyPlayed": false,
+        "showOnlineStatus": true,
+        "allowGroupInvites": true,
+        "publicProfile": true
+      },
+      "createdAt": "2026-12-31T16:40:21.968Z"
+    },
+    "sample_arjun": {
+      "uid": "sample_arjun",
+      "username": "arjun_beats",
+      "usernameLower": "arjun_beats",
+      "displayName": "Arjun Verma",
+      "bio": "Desi hip-hop, phonk & gym playlists.",
+      "favoriteArtists": [
+        "Karan Aujla",
+        "Seedhe Maut",
+        "Diljit Dosanjh"
+      ],
+      "musicInterests": [
+        "Hip-Hop",
+        "Punjabi",
+        "Workout"
+      ],
+      "privacy": {
+        "shareActivity": false,
+        "shareRecentlyPlayed": false,
+        "showOnlineStatus": true,
+        "allowGroupInvites": true,
+        "publicProfile": true
+      },
+      "createdAt": "2026-12-31T16:40:21.968Z"
+    },
+    "sample_maya": {
+      "uid": "sample_maya",
+      "username": "maya_synth",
+      "usernameLower": "maya_synth",
+      "displayName": "Maya Nair",
+      "bio": "Synthwave, indie pop & studio sessions.",
+      "favoriteArtists": [
+        "The Weeknd",
+        "Tame Impala",
+        "AP Dhillon"
+      ],
+      "musicInterests": [
+        "Synthwave",
+        "Indie",
+        "Electronic"
+      ],
+      "privacy": {
+        "shareActivity": false,
+        "shareRecentlyPlayed": false,
+        "showOnlineStatus": true,
+        "allowGroupInvites": true,
+        "publicProfile": true
+      },
+      "createdAt": "2026-12-31T16:40:21.968Z"
+    }
+  },
+  "usernames": {
+    "priya_vibes": "sample_priya",
+    "arjun_beats": "sample_arjun",
+    "maya_synth": "sample_maya"
+  },
+  "preferences": {
+    "sample_priya": {
+      "shareActivity": false,
+      "shareRecentlyPlayed": false,
+      "showOnlineStatus": true,
+      "allowGroupInvites": true,
+      "publicProfile": true,
+      "eqPreset": "flat"
+    },
+    "sample_arjun": {
+      "shareActivity": false,
+      "shareRecentlyPlayed": false,
+      "showOnlineStatus": true,
+      "allowGroupInvites": true,
+      "publicProfile": true,
+      "eqPreset": "flat"
+    },
+    "sample_maya": {
+      "shareActivity": false,
+      "shareRecentlyPlayed": false,
+      "showOnlineStatus": true,
+      "allowGroupInvites": true,
+      "publicProfile": true,
+      "eqPreset": "flat"
+    }
+  },
+  "groups": {},
+  "groupMessages": {},
+  "groupRooms": {},
+  "groupInvites": {},
+  "liveRooms": {
+    "live_late_night_studio": {
+      "id": "live_late_night_studio",
+      "title": "Late Night Bollywood & Lo-Fi",
+      "description": "Open studio room — drop in, queue tracks via KOVA search, and chat live.",
+      "visibility": "public",
+      "hostId": "sample_priya",
+      "hostName": "Priya Sharma",
+      "hostUsername": "priya_vibes",
+      "currentTrack": null,
+      "isPlaying": false,
+      "positionSec": 0,
+      "startedAtMs": null,
+      "queue": [],
+      "activeListeners": {},
+      "updatedBy": "sample_priya",
+      "updatedByUsername": "priya_vibes",
+      "createdAt": "2026-12-31T16:40:21.968Z",
+      "updatedAt": "2026-12-31T16:40:21.968Z"
+    }
+  },
+  "liveRoomMessages": {
+    "live_late_night_studio": [
+      {
+        "id": "lmsg_welcome_1",
+        "roomId": "live_late_night_studio",
+        "senderId": "sample_priya",
+        "senderName": "Priya Sharma",
+        "senderUsername": "priya_vibes",
+        "text": "Welcome to the studio live room! Jump in and queue your favorite tracks.",
+        "createdAt": "2026-12-31T16:40:21.968Z"
+      }
+    ]
+  },
+  "analyticsEvents": [
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:42:07.226Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:42:16.807Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:42:47.835Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-dz-2500466051",
+      "title": "Tu hai kahan",
+      "artist": "AUR",
+      "providerId": "kova",
+      "moods": [
+        "pop",
+        "hindi"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:42:47.915Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:42:51.380Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:00.674Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:10.771Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:20.015Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:44.874Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-dz-606190172",
+      "title": "Tu Hai Kahan",
+      "artist": "Strings",
+      "providerId": "kova",
+      "moods": [
+        "pop",
+        "hindi"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:44.945Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:47.285Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:43:57.162Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:12.273Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:13.189Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-dz-2500466051",
+      "title": "Tu hai kahan",
+      "artist": "AUR",
+      "providerId": "kova",
+      "moods": [
+        "pop",
+        "hindi"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:13.297Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:13.303Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:13.977Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:22.633Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:36.352Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-it-1800167615",
+      "title": "Tu Hai Kahan",
+      "artist": "Ishaan Kaushik",
+      "providerId": "kova",
+      "moods": [
+        "pop",
+        "hindi"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:36.473Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:36.474Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:50:38.830Z"
+    },
+    {
+      "type": "device_error",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:51:15.808Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-it-1609129498",
+      "title": "Phonk",
+      "artist": "RXLXNSLXW",
+      "providerId": "kova",
+      "moods": [
+        "phonk",
+        "funk"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:51:29.431Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:52:07.989Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "sp-7MOO89Qv9AV7VZkt5mcqA8",
+      "title": "Stop The Wedding!",
+      "artist": "Ashe",
+      "providerId": "kova",
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:52:07.995Z"
+    },
+    {
+      "type": "listen_time",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:52:24.415Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:54:16.611Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-it-1640709568",
+      "title": "Kesariya (Lofi Flip)",
+      "artist": "VIBIE, Arijit Singh & Pritam",
+      "providerId": "kova",
+      "moods": [
+        "lofi",
+        "hindi"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:54:16.617Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "radio_b1201e74-2979-44d8-866e-02f74347a8d0",
+      "title": "Radio Armisa",
+      "artist": "Live Radio · Italy",
+      "providerId": "radio",
+      "moods": [
+        "live_radio"
+      ],
+      "isLive": true,
+      "timestamp": "2026-12-31T16:54:32.569Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:55:03.920Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-dz-2282985187",
+      "title": "Blinding Lights The Weeknd",
+      "artist": "Pancadão GD Som",
+      "providerId": "kova",
+      "moods": [
+        "pop",
+        "english"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:55:03.984Z"
+    },
+    {
+      "type": "listen_time",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:55:21.443Z"
+    },
+    {
+      "type": "playlist_lookup",
+      "uid": null,
+      "moods": [],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:55:44.822Z"
+    },
+    {
+      "type": "track_play",
+      "uid": null,
+      "trackId": "bk-dz-3990880051",
+      "title": "Apna Bana Le - Arijit Singh Vocals Only",
+      "artist": "Arijit Singh",
+      "providerId": "kova",
+      "moods": [
+        "pop",
+        "hindi"
+      ],
+      "isLive": false,
+      "timestamp": "2026-12-31T16:55:44.826Z"
+    }
+  ]
+}

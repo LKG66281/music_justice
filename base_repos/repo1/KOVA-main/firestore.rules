@@ -1,0 +1,797 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (KOVA Music Streaming Studio)
+// ===============================================================
+//
+// Default deny at root. Every read and write requires authentication
+// and explicit authorization. No collection allows unauthenticated access.
+//
+// Collection: users/{userId}
+//   Owner-only get/create/update/delete; admin get/list. Contains PII (email).
+//   Fields: uid (req, immutable == userId), updatedAt (req, ISO),
+//           displayName (opt, 1..64), email (opt, matches verified auth email),
+//           theme (opt, dark|light), qualityMode (opt, enum),
+//           historyClearedAt (opt, ISO), playbackState (opt, validated map).
+//   Create enforces full strict schema; update validates affectedKeys() per-field
+//   so untouched legacy fields or legacy playbackState do not block profile syncs.
+//   playbackState.track enforces full 22-key allowlist; queue/userQueue use compact
+//   9-key metadata with fail-closed CEL validation well under the 1,000-expr limit.
+//
+// Subcollection: users/{userId}/tracks/{trackId}
+//   Owner-only read/create/update/delete. trackId matches ^[a-zA-Z0-9_-]+$.
+//   Immutable on update: id, ownerUid, addedAt.
+//
+// Subcollection: users/{userId}/playlists/{playlistId}
+//   Owner-only read/create/update/delete. playlistId matches ^[a-zA-Z0-9_-]+$.
+//   trackIds: list (<= 2000) with boundary string checks.
+//   Immutable on update: id, ownerUid, createdAt.
+//
+// Subcollection: users/{userId}/listeningEvents/{eventId}
+//   Owner-only read/create/update/delete. eventId matches ^[a-zA-Z0-9_-]+$.
+//   Immutable on update: id, ownerUid, playedAt.
+//
+// Collection: roles/{userId}
+//   Owner or admin get; admin list/create/update/delete. Contains PII (email).
+//   Immutable on update: uid, grantedAt.
+//
+// Collection: vipInvites/{inviteId}
+//   Admin or exact verified-email owner get; admin list/create/update/delete.
+//   inviteId == emailDocKey(email) (legacy key kept for lib/rbac.ts compatibility);
+//   exact trimmed/lowercase email equality enforced on get and hasVipInvite().
+//   Immutable on update: id, createdAt, normalized email.
+//
+// Collection: chosenCircle/{userId}
+//   Chosen/Admin read; admin or owner-with-VIP write/delete. No PII/email.
+//   badge: Admin may set Creator|Admin|Chosen One|VIP; Chosen One may set Chosen One|VIP.
+//   updatedAt must be recent UTC ISO timestamp ([-60m, +10m]).
+//   Immutable on update: uid.
+//
+// Collection: presence/{sessionId}
+//   Admin read/delete. Signed-in owner create/update (uid == request.auth.uid).
+//   Unassigned legacy docs without uid cannot be updated/hijacked.
+//   Immutable on update: uid, sessionId. Recent UTC timestamps & dayKey enforced.
+//
+// Collection: onlineDirectory/{sessionId}
+//   Admin read/delete. Signed-in owner create/update (uid == request.auth.uid).
+//   Unassigned legacy docs without uid cannot be updated/hijacked.
+//   roleBadge strictly bound to caller authority (Member|Chosen One|Creator).
+//   Immutable on update: uid, sessionId. Recent UTC timestamps enforced.
+//
+// Collection: activityLogs/{logId}
+//   Admin read/delete. Signed-in owner append-only create (uid == request.auth.uid).
+//   logId must match act_(visit|play)_<13-digit-inverted-ms>_<suffix> within [-1h, +2m].
+//   Recent UTC createdAt & dayKey enforced. No update allowed.
+//
+// Collection: feedback/{feedbackId}
+//   Admin read/delete. Signed-in owner append-only create (ownerUid == request.auth.uid).
+//   feedbackId must match fb-<suffix>. Recent UTC createdAt enforced. No update allowed.
+//
+// Collection: analyticsEvents/{eventId}
+//   Admin read/delete. Signed-in owner append-only create (uid == request.auth.uid).
+//   eventId must match va_<13-digit-inverted-ms>_<suffix> within [-31d, +2m].
+//   UTC createdAt within [-31d, +2m] enforced. No update allowed.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Auth & Authority Helpers
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.trim().lower() == 'harshthakur750556@gmail.com';
+    }
+
+    // Matches lib/rbac.ts emailToDocKey(). Collision risk between punctuation variants
+    // (e.g. a.b@ vs a+b@ vs a_b@) is mitigated by exact trimmed/lowercase email equality
+    // checks in hasVipInvite(), vipInvites allow get, and email immutability on update.
+    function emailDocKey(email) {
+      return email.trim().lower().replace('[^a-z0-9]', '_');
+    }
+
+    function hasVipInvite() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/vipInvites/$(emailDocKey(request.auth.token.email)))
+        && get(/databases/$(database)/documents/vipInvites/$(emailDocKey(request.auth.token.email))).data.get('role', '') == 'vip'
+        && 'email' in get(/databases/$(database)/documents/vipInvites/$(emailDocKey(request.auth.token.email))).data
+        && get(/databases/$(database)/documents/vipInvites/$(emailDocKey(request.auth.token.email))).data.email is string
+        && get(/databases/$(database)/documents/vipInvites/$(emailDocKey(request.auth.token.email))).data.email.trim().lower() == request.auth.token.email.trim().lower();
+    }
+
+    function isUidVip() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.get('role', '') == 'vip';
+    }
+
+    function isChosenOrAdmin() {
+      return isAdmin() || isUidVip() || hasVipInvite();
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitive & Domain Validation Helpers
+    // -------------------------------------------------------------------------
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isSafeUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (val == ''
+          || val.matches('^https://[^\\s]+$')
+          || val.matches('^/[^/\\\\\\s][^\\s]*$'));
+    }
+
+    function isOptSafeUrl(data, key, maxLen) {
+      return !(key in data) || isSafeUrl(data[key], maxLen);
+    }
+
+    function isValidId(val, minLen, maxLen) {
+      return isStr(val, minLen, maxLen) && val.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidEmail(val) {
+      return isStr(val, 5, 160)
+        && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$');
+    }
+
+    function isInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isNum(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isOptNum(data, key, minVal, maxVal) {
+      return !(key in data) || isNum(data[key], minVal, maxVal);
+    }
+
+    function isOptInt(data, key, minVal, maxVal) {
+      return !(key in data) || isInt(data[key], minVal, maxVal);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    // Gregorian calendar date validation (rejects Feb 30/31, non-leap Feb 29, Apr/Jun/Sep/Nov 31).
+    function isValidDatePart(dateStr) {
+      return dateStr.matches('^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)$');
+    }
+
+    function isIsoDate(val) {
+      return val is string
+        && val.matches('^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$');
+    }
+
+    function isOptIsoDate(data, key) {
+      return !(key in data) || isIsoDate(data[key]);
+    }
+
+    function isDayKey(val) {
+      return val is string && val.size() == 10 && isValidDatePart(val);
+    }
+
+    function pad2(n) {
+      return n < 10 ? '0' + string(n) : string(n);
+    }
+
+    function utcDatePrefix(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
+    function utcIsoSecond(ts) {
+      return utcDatePrefix(ts) + 'T' + pad2(ts.hours()) + ':' + pad2(ts.minutes()) + ':' + pad2(ts.seconds());
+    }
+
+    function isNearUtcDayKey(val) {
+      return isDayKey(val)
+        && (val == utcDatePrefix(request.time)
+          || val == utcDatePrefix(request.time - duration.value(1, 'd'))
+          || val == utcDatePrefix(request.time + duration.value(1, 'd')));
+    }
+
+    function isUtcIsoInWindow(val, pastDur, futureDur) {
+      return isIsoDate(val)
+        && val.matches('.*Z$')
+        && val[0:19] >= utcIsoSecond(request.time - pastDur)
+        && val[0:19] <= utcIsoSecond(request.time + futureDur);
+    }
+
+    // Prevents inverted-timestamp ID pinning/eviction (e.g. va_0000000000000_x).
+    function isValidInvertedMs(invertedStr, maxPastMs, maxFutureMs) {
+      return invertedStr.size() == 13
+        && invertedStr.matches('^[0-9]{13}$')
+        && invertedStr <= string(9999999999999 - (request.time.toMillis() - maxPastMs))
+        && invertedStr >= string(9999999999999 - (request.time.toMillis() + maxFutureMs));
+    }
+
+    function isValidCodec(val) {
+      return val in ['FLAC', 'ALAC', 'WAV', 'AIFF', 'DSD64', 'DSD128', 'MP3', 'AAC', 'OPUS'];
+    }
+
+    function isValidTrackSource(val) {
+      return val in ['backend', 'vault', 'local', 'spotify', 'youtube', 'external'];
+    }
+
+    function isValidQualityMode(val) {
+      return val in ['original', 'lossless_16', 'high_320', 'data_saver'];
+    }
+
+    function matchesAuthEmail(email) {
+      return email is string
+        && email.size() <= 160
+        && (email == ''
+          || (hasVerifiedEmail()
+            && email == email.trim()
+            && email.trim().lower() == request.auth.token.email.trim().lower()));
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validators (called on both create and update)
+    // -------------------------------------------------------------------------
+    // CEL-compact playback validators keep worst-case writes well under Firestore's
+    // 1,000-expression-per-request limit. Calling .matches() directly on a field is
+    // fail-closed: missing or non-string fields raise an error and deny the request.
+    // Redundant hasAll() calls are omitted because every required field is directly accessed.
+    function isValidPlaybackTrack(t) {
+      return t is map
+        && t.keys().hasOnly([
+          'id', 'title', 'artist', 'album', 'year', 'durationSec',
+          'codec', 'bitDepth', 'sampleRateKhz', 'bitrateKbps', 'fileSizeBytes',
+          'coverUrl', 'source', 'synthPreset', 'liked', 'offlineCached', 'addedAt',
+          'youtubeVideoId', 'streamUrl', 'directFullAudioUrl', 'externalUrl', 'genre'
+        ])
+        && t.id.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && t.title.matches('(?s)^.{1,180}$')
+        && t.artist.matches('(?s)^.{1,140}$')
+        && t.album.matches('(?s)^.{1,160}$')
+        && isInt(t.year, 0, 2200)
+        && isInt(t.durationSec, 1, 604800)
+        && t.codec.matches('^(FLAC|ALAC|WAV|AIFF|DSD64|DSD128|MP3|AAC|OPUS)$')
+        && isInt(t.bitDepth, 0, 128)
+        && isNum(t.sampleRateKhz, 0, 100000)
+        && isNum(t.bitrateKbps, 0, 100000)
+        && isInt(t.fileSizeBytes, 0, 100000000000)
+        && t.coverUrl.matches('^(https://[^\\s]{1,592}|/[^/\\\\\\s][^\\s]{0,598})?$')
+        && t.source.matches('^(backend|vault|local|spotify|youtube|external)$')
+        && t.synthPreset.matches('(?s)^.{0,40}$')
+        && t.liked is bool
+        && t.offlineCached is bool
+        && isIsoDate(t.addedAt)
+        && (!('youtubeVideoId' in t) || t.youtubeVideoId.matches('(?s)^.{0,40}$'))
+        && (!('streamUrl' in t) || t.streamUrl.matches('^(https://[^\\s]{1,892}|/[^/\\\\\\s][^\\s]{0,898})?$'))
+        && (!('directFullAudioUrl' in t) || t.directFullAudioUrl.matches('^(https://[^\\s]{1,892}|/[^/\\\\\\s][^\\s]{0,898})?$'))
+        && (!('externalUrl' in t) || t.externalUrl.matches('^(https://[^\\s]{1,592}|/[^/\\\\\\s][^\\s]{0,598})?$'))
+        && (!('genre' in t) || t.genre.matches('(?s)^.{0,80}$'));
+    }
+
+    // Compact 9-key validator for queue/userQueue metadata (matches lib/firebase.ts).
+    function isValidQueueTrack(t) {
+      return t is map
+        && t.keys().hasOnly([
+          'id', 'title', 'artist', 'album', 'durationSec',
+          'codec', 'source', 'coverUrl', 'youtubeVideoId'
+        ])
+        && t.id.matches('^[a-zA-Z0-9_-]{1,128}$')
+        && t.title.matches('(?s)^.{1,180}$')
+        && t.artist.matches('(?s)^.{1,140}$')
+        && t.album.matches('(?s)^.{1,180}$')
+        && isInt(t.durationSec, 1, 86400)
+        && t.codec.matches('^(FLAC|ALAC|WAV|AIFF|DSD64|DSD128|MP3|AAC|OPUS)$')
+        && t.source.matches('^(backend|vault|local|spotify|youtube|external)$')
+        && t.coverUrl.matches('^(https://[^\\s]{1,592}|/[^/\\\\\\s][^\\s]{0,598})?$')
+        && (!('youtubeVideoId' in t) || t.youtubeVideoId.matches('(?s)^.{1,32}$'));
+    }
+
+    function isValidQueueTrackKeys(t) {
+      return t is map
+        && t.keys().hasOnly([
+          'id', 'title', 'artist', 'album', 'durationSec',
+          'codec', 'source', 'coverUrl', 'youtubeVideoId'
+        ]);
+    }
+
+    // Firestore Rules have no loops; cap size, fully validate head item, and enforce
+    // strict 9-key allowlist on tail item while staying well under CEL limits.
+    function isValidQueue(q, maxLen) {
+      let n = q.size();
+      return q is list
+        && n <= maxLen
+        && (n == 0 || (isValidQueueTrack(q[0]) && (n == 1 || isValidQueueTrackKeys(q[n - 1]))));
+    }
+
+    function isValidQueueSource(qs) {
+      return qs is map
+        && qs.keys().hasOnly(['type', 'label', 'id', 'playlistId'])
+        && qs.type.matches('(?s)^.{1,40}$')
+        && qs.label.matches('(?s)^.{1,120}$')
+        && (!('id' in qs) || qs.id.matches('(?s)^.{0,128}$'))
+        && (!('playlistId' in qs) || qs.playlistId.matches('(?s)^.{0,128}$'));
+    }
+
+    function isValidPlaybackState(ps) {
+      return ps is map
+        && ps.keys().hasOnly([
+          'track', 'currentTime', 'durationSec', 'queue', 'userQueue',
+          'queueSource', 'shuffle', 'repeat', 'volume', 'isPlaying', 'savedAt', 'deviceId'
+        ])
+        && isValidPlaybackTrack(ps.track)
+        && isNum(ps.currentTime, 0, 604800)
+        && isInt(ps.durationSec, 0, 604800)
+        && (!('queue' in ps) || isValidQueue(ps.queue, 40))
+        && (!('userQueue' in ps) || isValidQueue(ps.userQueue, 25))
+        && (!('queueSource' in ps) || isValidQueueSource(ps.queueSource))
+        && ps.shuffle is bool
+        && ps.repeat.matches('^(off|all|one)$')
+        && isNum(ps.volume, 0, 1)
+        && ps.isPlaying is bool
+        && isIsoDate(ps.savedAt)
+        && ps.deviceId.matches('(?s)^.{1,64}$');
+    }
+
+    function isValidUserProfile(d, userId) {
+      return d.keys().hasAll(['uid', 'updatedAt'])
+        && d.keys().hasOnly([
+          'uid', 'displayName', 'email', 'theme', 'qualityMode',
+          'historyClearedAt', 'playbackState', 'updatedAt'
+        ])
+        && d.uid == userId
+        && (!('displayName' in d) || isStr(d.displayName, 1, 64))
+        && (!('email' in d) || matchesAuthEmail(d.email))
+        && (!('theme' in d) || d.theme in ['dark', 'light'])
+        && (!('qualityMode' in d) || isValidQualityMode(d.qualityMode))
+        && isOptIsoDate(d, 'historyClearedAt')
+        && (!('playbackState' in d) || isValidPlaybackState(d.playbackState))
+        && isIsoDate(d.updatedAt);
+    }
+
+    // Validates partial/merge updates against affectedKeys() so pre-existing legacy
+    // top-level fields or an older playbackState do not permanently brick owner writes.
+    // Every added, modified, or removed key must be allowlisted and strictly validated.
+    function isValidUserProfileUpdate(existing, d, userId) {
+      let changed = d.diff(existing).affectedKeys();
+      return (!('uid' in existing) || existing.uid == userId)
+        && 'uid' in d && d.uid == userId
+        && 'updatedAt' in d && isIsoDate(d.updatedAt)
+        && changed.hasOnly([
+          'uid', 'displayName', 'email', 'theme', 'qualityMode',
+          'historyClearedAt', 'playbackState', 'updatedAt'
+        ])
+        && (!('displayName' in changed) || !('displayName' in d) || isStr(d.displayName, 1, 64))
+        && (!('email' in changed) || !('email' in d) || matchesAuthEmail(d.email))
+        && (!('theme' in changed) || !('theme' in d) || d.theme in ['dark', 'light'])
+        && (!('qualityMode' in changed) || !('qualityMode' in d) || isValidQualityMode(d.qualityMode))
+        && (!('historyClearedAt' in changed) || !('historyClearedAt' in d) || isIsoDate(d.historyClearedAt))
+        && (!('playbackState' in changed) || !('playbackState' in d) || isValidPlaybackState(d.playbackState));
+    }
+
+    function isValidTrack(d, userId, trackId) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'title', 'artist', 'album', 'year', 'durationSec',
+          'codec', 'bitDepth', 'sampleRateKhz', 'fileSizeBytes', 'source', 'addedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'artist', 'album', 'year', 'durationSec',
+          'codec', 'bitDepth', 'sampleRateKhz', 'bitrateKbps', 'fileSizeBytes',
+          'coverUrl', 'source', 'synthPreset', 'liked', 'offlineCached', 'addedAt',
+          'streamUrl', 'youtubeVideoId', 'videoStreamUrl', 'videoThumbnailUrl',
+          'genre', 'bpm', 'explicit', 'externalUrl', 'lrcText'
+        ])
+        && isValidId(trackId, 1, 128)
+        && d.id == trackId
+        && d.ownerUid == userId
+        && isStr(d.title, 1, 180)
+        && isStr(d.artist, 1, 140)
+        && isStr(d.album, 1, 160)
+        && isInt(d.year, 0, 2200)
+        && isInt(d.durationSec, 1, 86400)
+        && isValidCodec(d.codec)
+        && isInt(d.bitDepth, 0, 128)
+        && isNum(d.sampleRateKhz, 0, 100000)
+        && isOptNum(d, 'bitrateKbps', 0, 100000)
+        && isInt(d.fileSizeBytes, 0, 100000000000)
+        && isOptSafeUrl(d, 'coverUrl', 600)
+        && isValidTrackSource(d.source)
+        && isOptStr(d, 'synthPreset', 40)
+        && isOptBool(d, 'liked')
+        && isOptBool(d, 'offlineCached')
+        && isIsoDate(d.addedAt)
+        && isOptSafeUrl(d, 'streamUrl', 900)
+        && isOptStr(d, 'youtubeVideoId', 40)
+        && isOptSafeUrl(d, 'videoStreamUrl', 900)
+        && isOptSafeUrl(d, 'videoThumbnailUrl', 600)
+        && isOptStr(d, 'genre', 80)
+        && isOptNum(d, 'bpm', 0, 500)
+        && isOptBool(d, 'explicit')
+        && isOptSafeUrl(d, 'externalUrl', 600)
+        && isOptStr(d, 'lrcText', 12000);
+    }
+
+    function isValidPlaylist(d, userId, playlistId) {
+      return d.keys().hasAll(['id', 'ownerUid', 'name', 'trackIds', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'description', 'trackIds', 'createdAt', 'updatedAt',
+          'coverUrl', 'sourceProvider', 'externalUrl', 'autoSync', 'lastSyncedAt',
+          'aiPrompt', 'isDefaultSet', 'cacheEnabled'
+        ])
+        && isValidId(playlistId, 1, 128)
+        && d.id == playlistId
+        && d.ownerUid == userId
+        && isStr(d.name, 1, 80)
+        && isOptStr(d, 'description', 240)
+        && d.trackIds is list
+        && d.trackIds.size() <= 2000
+        && (d.trackIds.size() == 0
+          || (isStr(d.trackIds[0], 1, 128)
+            && (d.trackIds.size() == 1 || isStr(d.trackIds[d.trackIds.size() - 1], 1, 128))))
+        && isIsoDate(d.createdAt)
+        && isIsoDate(d.updatedAt)
+        && isOptSafeUrl(d, 'coverUrl', 600)
+        && (!('sourceProvider' in d) || d.sourceProvider in ['spotify', 'youtube', 'apple_music', 'tidal', 'soundcloud', 'm3u'])
+        && isOptSafeUrl(d, 'externalUrl', 600)
+        && isOptBool(d, 'autoSync')
+        && isOptIsoDate(d, 'lastSyncedAt')
+        && isOptStr(d, 'aiPrompt', 240)
+        && isOptBool(d, 'isDefaultSet')
+        && isOptBool(d, 'cacheEnabled');
+    }
+
+    function isValidListeningEvent(d, userId, eventId) {
+      return d.keys().hasAll([
+          'id', 'ownerUid', 'trackId', 'title', 'artist', 'genre',
+          'codec', 'qualityMode', 'durationListenedSec', 'playedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'ownerUid', 'trackId', 'title', 'artist', 'genre',
+          'codec', 'qualityMode', 'durationListenedSec', 'playedAt', 'album', 'coverUrl'
+        ])
+        && isValidId(eventId, 1, 128)
+        && d.id == eventId
+        && d.ownerUid == userId
+        && isStr(d.trackId, 1, 128)
+        && isStr(d.title, 1, 180)
+        && isStr(d.artist, 1, 140)
+        && isStr(d.genre, 1, 80)
+        && isValidCodec(d.codec)
+        && isValidQualityMode(d.qualityMode)
+        && isInt(d.durationListenedSec, 0, 43200)
+        && isIsoDate(d.playedAt)
+        && isOptStr(d, 'album', 160)
+        && isOptSafeUrl(d, 'coverUrl', 600);
+    }
+
+    function isValidRoleDoc(d, userId) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'role', 'grantedByUid', 'grantedAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'grantedByUid', 'grantedAt', 'updatedAt'])
+        && isValidId(userId, 1, 128)
+        && d.uid == userId
+        && isValidEmail(d.email)
+        && isStr(d.displayName, 1, 80)
+        && d.role in ['vip', 'user']
+        && d.grantedByUid == request.auth.uid
+        && isIsoDate(d.grantedAt)
+        && isIsoDate(d.updatedAt);
+    }
+
+    function isValidVipInvite(d, inviteId) {
+      return d.keys().hasAll(['id', 'email', 'role', 'grantedByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'email', 'note', 'role', 'grantedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(inviteId, 5, 160)
+        && d.id == inviteId
+        && isValidEmail(d.email)
+        && inviteId == emailDocKey(d.email)
+        && isOptStr(d, 'note', 140)
+        && d.role == 'vip'
+        && d.grantedByUid == request.auth.uid
+        && isIsoDate(d.createdAt)
+        && isIsoDate(d.updatedAt);
+    }
+
+    function isValidChosenMember(d, userId) {
+      return d.keys().hasAll(['uid', 'displayName', 'badge', 'statusText', 'totalMinutes', 'isOnline', 'updatedAt'])
+        && d.keys().hasOnly([
+          'uid', 'displayName', 'avatarUrl', 'badge', 'statusText', 'currentSection',
+          'currentlyPlayingTitle', 'currentlyPlayingArtist', 'currentlyPlayingCover',
+          'currentlyPlayingGenre', 'topTrackTitle', 'topTrackArtist', 'topGenre',
+          'totalMinutes', 'totalPlays', 'isOnline', 'updatedAt'
+        ])
+        && isValidId(userId, 1, 128)
+        && d.uid == userId
+        && isStr(d.displayName, 1, 64)
+        && isOptSafeUrl(d, 'avatarUrl', 600)
+        && (isAdmin() ? d.badge in ['Creator', 'Admin', 'Chosen One', 'VIP'] : d.badge in ['Chosen One', 'VIP'])
+        && isStr(d.statusText, 0, 140)
+        && isOptStr(d, 'currentSection', 60)
+        && isOptStr(d, 'currentlyPlayingTitle', 180)
+        && isOptStr(d, 'currentlyPlayingArtist', 140)
+        && isOptSafeUrl(d, 'currentlyPlayingCover', 600)
+        && isOptStr(d, 'currentlyPlayingGenre', 80)
+        && isOptStr(d, 'topTrackTitle', 180)
+        && isOptStr(d, 'topTrackArtist', 140)
+        && isOptStr(d, 'topGenre', 80)
+        && isInt(d.totalMinutes, 0, 5000000)
+        && isOptInt(d, 'totalPlays', 0, 5000000)
+        && d.isOnline is bool
+        && isUtcIsoInWindow(d.updatedAt, duration.value(60, 'm'), duration.value(10, 'm'));
+    }
+
+    function isValidPresence(d, sessionId) {
+      return d.keys().hasAll(['sessionId', 'uid', 'displayName', 'status', 'dayKey', 'hourUtc', 'lastSeenAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'sessionId', 'uid', 'displayName', 'status', 'trackTitle', 'trackArtist',
+          'trackAlbum', 'trackCoverUrl', 'genre', 'dayKey', 'hourUtc', 'lastSeenAt', 'updatedAt'
+        ])
+        && isValidId(sessionId, 4, 128)
+        && d.sessionId == sessionId
+        && d.uid == request.auth.uid
+        && isStr(d.displayName, 1, 64)
+        && d.status in ['listening', 'browsing']
+        && isOptStr(d, 'trackTitle', 180)
+        && isOptStr(d, 'trackArtist', 140)
+        && isOptStr(d, 'trackAlbum', 160)
+        && isOptSafeUrl(d, 'trackCoverUrl', 600)
+        && isOptStr(d, 'genre', 80)
+        && isNearUtcDayKey(d.dayKey)
+        && d.hourUtc is int && d.hourUtc >= 0 && d.hourUtc <= 23
+        && isUtcIsoInWindow(d.lastSeenAt, duration.value(60, 'm'), duration.value(10, 'm'))
+        && isUtcIsoInWindow(d.updatedAt, duration.value(60, 'm'), duration.value(10, 'm'));
+    }
+
+    function isValidActivityLog(d, logId) {
+      return d.keys().hasAll(['id', 'type', 'sessionId', 'uid', 'displayName', 'dayKey', 'hourUtc', 'createdAt'])
+        && d.keys().hasOnly([
+          'id', 'type', 'sessionId', 'uid', 'displayName',
+          'trackTitle', 'trackArtist', 'genre', 'dayKey', 'hourUtc', 'createdAt'
+        ])
+        && isValidId(logId, 4, 128)
+        && d.id == logId
+        && d.type in ['visit', 'play']
+        && ((d.type == 'visit' && logId.matches('^act_visit_[0-9]{13}_[a-zA-Z0-9_-]{1,12}$'))
+          || (d.type == 'play' && logId.matches('^act_play_[0-9]{13}_[a-zA-Z0-9_-]{1,12}$')))
+        && isValidInvertedMs(logId.split('_')[2], 3600000, 120000)
+        && isValidId(d.sessionId, 4, 128)
+        && d.uid == request.auth.uid
+        && isStr(d.displayName, 1, 64)
+        && isOptStr(d, 'trackTitle', 180)
+        && isOptStr(d, 'trackArtist', 140)
+        && isOptStr(d, 'genre', 80)
+        && isNearUtcDayKey(d.dayKey)
+        && d.hourUtc is int && d.hourUtc >= 0 && d.hourUtc <= 23
+        && isUtcIsoInWindow(d.createdAt, duration.value(60, 'm'), duration.value(2, 'm'));
+    }
+
+    function isValidFeedback(d, feedbackId) {
+      return d.keys().hasAll(['id', 'ownerUid', 'rating', 'category', 'message', 'senderAlias', 'createdAt'])
+        && d.keys().hasOnly(['id', 'ownerUid', 'rating', 'category', 'message', 'senderAlias', 'createdAt'])
+        && isValidId(feedbackId, 7, 128)
+        && feedbackId.matches('^fb-[a-zA-Z0-9_-]{4,125}$')
+        && d.id == feedbackId
+        && d.ownerUid == request.auth.uid
+        && d.rating is int && d.rating >= 1 && d.rating <= 5
+        && d.category in ['Experience', 'Playback', 'Design', 'Bug Report', 'Feature Idea']
+        && isStr(d.message, 3, 1500)
+        && isStr(d.senderAlias, 1, 64)
+        && isUtcIsoInWindow(d.createdAt, duration.value(60, 'm'), duration.value(10, 'm'));
+    }
+
+    function isValidOnlineRoleBadge(d) {
+      return d.roleBadge == 'Member'
+        || (d.roleBadge == 'Chosen One' && isChosenOrAdmin())
+        || (d.roleBadge == 'Creator' && isAdmin());
+    }
+
+    function isValidOnlineDirectory(d, sessionId) {
+      return d.keys().hasAll(['sessionId', 'uid', 'displayName', 'roleBadge', 'status', 'lastSeenAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'sessionId', 'uid', 'displayName', 'roleBadge', 'status', 'currentSection',
+          'trackTitle', 'trackArtist', 'trackCoverUrl', 'lastSeenAt', 'updatedAt'
+        ])
+        && isValidId(sessionId, 4, 128)
+        && d.sessionId == sessionId
+        && d.uid == request.auth.uid
+        && isStr(d.displayName, 1, 64)
+        && d.roleBadge in ['Creator', 'Chosen One', 'Member']
+        && isValidOnlineRoleBadge(d)
+        && d.status in ['listening', 'browsing']
+        && isOptStr(d, 'currentSection', 60)
+        && isOptStr(d, 'trackTitle', 180)
+        && isOptStr(d, 'trackArtist', 140)
+        && isOptSafeUrl(d, 'trackCoverUrl', 600)
+        && isUtcIsoInWindow(d.lastSeenAt, duration.value(60, 'm'), duration.value(10, 'm'))
+        && isUtcIsoInWindow(d.updatedAt, duration.value(60, 'm'), duration.value(10, 'm'));
+    }
+
+    function isValidAnalyticsEvent(d, eventId) {
+      return d.keys().hasAll([
+          'id', 'uid', 'kind', 'name', 'route', 'referrer', 'device', 'os',
+          'browser', 'region', 'viewportWidth', 'sessionId', 'visitorId', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'uid', 'kind', 'name', 'route', 'referrer', 'utmSource', 'utmMedium', 'utmCampaign',
+          'device', 'os', 'browser', 'region', 'viewportWidth', 'sessionId', 'visitorId',
+          'durationMs', 'vitalName', 'vitalValue', 'propsSummary', 'createdAt'
+        ])
+        && isValidId(eventId, 18, 128)
+        && eventId.matches('^va_[0-9]{13}_[a-zA-Z0-9_-]{1,12}$')
+        && isValidInvertedMs(eventId.split('_')[1], 2678400000, 120000)
+        && d.id == eventId
+        && d.uid == request.auth.uid
+        && d.kind in ['pageview', 'event', 'vital']
+        && isStr(d.name, 1, 80)
+        && isStr(d.route, 1, 200)
+        && isStr(d.referrer, 1, 100)
+        && isOptStr(d, 'utmSource', 80)
+        && isOptStr(d, 'utmMedium', 80)
+        && isOptStr(d, 'utmCampaign', 100)
+        && d.device in ['Desktop', 'Mobile', 'Tablet']
+        && isStr(d.os, 1, 40)
+        && isStr(d.browser, 1, 40)
+        && isStr(d.region, 1, 80)
+        && d.viewportWidth is int && d.viewportWidth >= 100 && d.viewportWidth <= 12000
+        && isValidId(d.sessionId, 4, 128)
+        && isValidId(d.visitorId, 4, 128)
+        && isOptInt(d, 'durationMs', 0, 86400000)
+        && (!('vitalName' in d) || d.vitalName in ['LCP', 'INP', 'CLS', 'FCP', 'TTFB'])
+        && isOptNum(d, 'vitalValue', 0, 600000)
+        && isOptStr(d, 'propsSummary', 300)
+        && isUtcIsoInWindow(d.createdAt, duration.value(31, 'd'), duration.value(2, 'm'));
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUserProfileUpdate(resource.data, request.resource.data, userId);
+      allow delete: if isOwner(userId);
+
+      match /tracks/{trackId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.ownerUid == userId
+          && isValidTrack(request.resource.data, userId, trackId);
+        allow update: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.ownerUid == userId
+          && (!('ownerUid' in resource.data) || resource.data.ownerUid == userId)
+          && (!('id' in resource.data) || resource.data.id == trackId)
+          && (!('addedAt' in resource.data) || request.resource.data.addedAt == resource.data.addedAt)
+          && isValidTrack(request.resource.data, userId, trackId);
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /playlists/{playlistId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.ownerUid == userId
+          && isValidPlaylist(request.resource.data, userId, playlistId);
+        allow update: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.ownerUid == userId
+          && (!('ownerUid' in resource.data) || resource.data.ownerUid == userId)
+          && (!('id' in resource.data) || resource.data.id == playlistId)
+          && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+          && isValidPlaylist(request.resource.data, userId, playlistId);
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /listeningEvents/{eventId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.ownerUid == userId
+          && isValidListeningEvent(request.resource.data, userId, eventId);
+        allow update: if request.auth != null && request.auth.uid == userId
+          && request.resource.data.ownerUid == userId
+          && (!('ownerUid' in resource.data) || resource.data.ownerUid == userId)
+          && (!('id' in resource.data) || resource.data.id == eventId)
+          && (!('playedAt' in resource.data) || request.resource.data.playedAt == resource.data.playedAt)
+          && isValidListeningEvent(request.resource.data, userId, eventId);
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    match /roles/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list, delete: if isAdmin();
+      allow create: if isAdmin() && isValidRoleDoc(request.resource.data, userId);
+      allow update: if isAdmin()
+        && isValidRoleDoc(request.resource.data, userId)
+        && (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid)
+        && (!('grantedAt' in resource.data) || request.resource.data.grantedAt == resource.data.grantedAt);
+    }
+
+    match /vipInvites/{inviteId} {
+      allow get: if isAdmin()
+        || (hasVerifiedEmail()
+          && inviteId == emailDocKey(request.auth.token.email)
+          && (resource == null
+            || ('email' in resource.data
+              && resource.data.email is string
+              && resource.data.email.trim().lower() == request.auth.token.email.trim().lower())));
+      allow list, delete: if isAdmin();
+      allow create: if isAdmin() && isValidVipInvite(request.resource.data, inviteId);
+      allow update: if isAdmin()
+        && isValidVipInvite(request.resource.data, inviteId)
+        && (!('id' in resource.data) || request.resource.data.id == resource.data.id)
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+        && (!('email' in resource.data)
+          || !(resource.data.email is string)
+          || request.resource.data.email.trim().lower() == resource.data.email.trim().lower());
+    }
+
+    match /chosenCircle/{userId} {
+      allow read: if isChosenOrAdmin();
+      allow create: if (isAdmin() || (isOwner(userId) && (isUidVip() || hasVipInvite())))
+        && isValidChosenMember(request.resource.data, userId);
+      allow update: if (isAdmin() || (isOwner(userId) && (isUidVip() || hasVipInvite())))
+        && isValidChosenMember(request.resource.data, userId)
+        && (!('uid' in resource.data) || resource.data.uid == userId);
+      allow delete: if isAdmin() || (isOwner(userId) && (isUidVip() || hasVipInvite()));
+    }
+
+    // Authenticated-only telemetry, presence, feedback & analytics collections.
+    match /presence/{sessionId} {
+      allow read, delete: if isAdmin();
+      allow create: if isSignedIn() && isValidPresence(request.resource.data, sessionId);
+      allow update: if isSignedIn()
+        && isValidPresence(request.resource.data, sessionId)
+        && ('uid' in resource.data)
+        && resource.data.uid == request.auth.uid
+        && (!('sessionId' in resource.data) || request.resource.data.sessionId == resource.data.sessionId);
+    }
+
+    match /onlineDirectory/{sessionId} {
+      allow read, delete: if isAdmin();
+      allow create: if isSignedIn() && isValidOnlineDirectory(request.resource.data, sessionId);
+      allow update: if isSignedIn()
+        && isValidOnlineDirectory(request.resource.data, sessionId)
+        && ('uid' in resource.data)
+        && resource.data.uid == request.auth.uid
+        && (!('sessionId' in resource.data) || request.resource.data.sessionId == resource.data.sessionId);
+    }
+
+    match /activityLogs/{logId} {
+      allow read, delete: if isAdmin();
+      allow create: if isSignedIn() && isValidActivityLog(request.resource.data, logId);
+    }
+
+    match /feedback/{feedbackId} {
+      allow read, delete: if isAdmin();
+      allow create: if isSignedIn() && isValidFeedback(request.resource.data, feedbackId);
+    }
+
+    match /analyticsEvents/{eventId} {
+      allow read, delete: if isAdmin();
+      allow create: if isSignedIn() && isValidAnalyticsEvent(request.resource.data, eventId);
+    }
+  }
+}

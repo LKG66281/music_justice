@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated per owner UID. No PII fields like email or phone are stored here.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 35000 },
+        "favoriteArtists": { "type": "array", "description": "Up to 10 favorite artist names" },
+        "musicInterests": { "type": "array", "description": "Up to 12 genre or mood interests" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "username", "usernameLower", "bio", "favoriteArtists", "musicInterests", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique lowercase username lock mapping a handle to its owning UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user privacy defaults and playback EQ preference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shareActivity": { "type": "boolean" },
+        "shareRecentlyPlayed": { "type": "boolean" },
+        "showOnlineStatus": { "type": "boolean" },
+        "allowGroupInvites": { "type": "boolean" },
+        "publicProfile": { "type": "boolean" },
+        "eqPreset": { "type": "string", "enum": ["flat", "warm", "bass_boost", "vocal", "late_night", "bright"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "shareActivity", "shareRecentlyPlayed", "showOnlineStatus", "allowGroupInvites", "publicProfile", "eqPreset", "updatedAt"]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "User-owned playlist storing metadata and bounded track ID references.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "isPublic": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["user", "ai_draft", "shared"] },
+        "trackIds": { "type": "array", "description": "Up to 100 track ID references" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "description", "isPublic", "source", "trackIds", "createdAt", "updatedAt"]
+    },
+    "LikedTrack": {
+      "title": "LikedTrack",
+      "description": "Music-focused saved favourite track metadata (video/provider ID, title, artist, album art, duration) owned by a single user.",
+      "type": "object",
+      "properties": {
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "providerTrackId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "artworkUrl": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "durationSec": { "type": "number" },
+        "genre": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "mood": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackId", "providerId", "userId", "title", "artist", "genre", "mood", "createdAt"]
+    },
+    "ListeningEvent": {
+      "title": "ListeningEvent",
+      "description": "Lightweight append-only listening interaction event for preference profiling.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "track_started",
+            "track_completed",
+            "track_skipped",
+            "track_replayed",
+            "track_liked",
+            "track_disliked",
+            "playlist_added",
+            "playlist_removed",
+            "search_performed"
+          ]
+        },
+        "progressSec": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "genre": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "artist": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "mood": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "query": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "playlistTitle": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "trackTitle": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "providerId", "trackId", "eventType", "timestamp"]
+    },
+    "TasteProfile": {
+      "title": "TasteProfile",
+      "description": "Compact fixed-schema per-user music taste variables across 16 mood/genre categories.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scores": { "type": "object", "description": "Numeric counters (0..500) for romantic, phonk, funk, sad, hip_hop, rap, pop, rock, lofi, english, hindi, movie, bhakti, ambient, workout, live_radio." },
+        "totalSignals": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "scores", "totalSignals", "updatedAt"]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Public non-PII user directory entry for verified friend discovery and group invitations (no email or private data).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 35000 },
+        "allowGroupInvites": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "allowGroupInvites", "updatedAt"]
+    },
+    "ChatGroup": {
+      "title": "ChatGroup",
+      "description": "Private member-only music chat group with bounded member list (max 50), roles/permissions, and denormalized @username map.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberIds": { "type": "array", "description": "Bounded array of member UIDs (max 50)." },
+        "memberUsernames": { "type": "object", "description": "Map of UID to lowercase @username label." },
+        "memberRoles": { "type": "object", "description": "Map of UID to role ('admin' | 'member')." },
+        "memberPermissions": { "type": "object", "description": "Map of UID to explicit group permissions (canInvite, canManageRooms, canRemoveMembers)." },
+        "lastMessageText": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "ownerId", "memberIds", "memberUsernames", "createdAt", "updatedAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Pending or resolved invitation for a user to join a private chat group with a designated role and permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "fromDisplayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "permissions": { "type": "object", "description": "Proposed group permissions (canInvite, canManageRooms, canRemoveMembers)." },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "groupName", "fromUid", "fromUsername", "fromDisplayName", "toUid", "toUsername", "role", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Immutable chat message or shared track card inside a private chat group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "text": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "sharedTrack": { "type": "object", "description": "Optional compact playable track metadata shared in chat." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "senderId", "senderName", "senderUsername", "text", "createdAt"]
+    },
+    "GroupListeningRoom": {
+      "title": "GroupListeningRoom",
+      "description": "Private synchronized music room (room_1 or room_2) belonging to a chat group, accessible only to group members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["room_1", "room_2"] },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slot": { "type": "number", "description": "Room slot 1 or 2." },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "currentTrack": { "type": "object", "description": "Optional compact playable track currently loaded in the room." },
+        "isPlaying": { "type": "boolean" },
+        "positionSec": { "type": "number" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "queue": { "type": "array", "description": "Bounded collaborative queue of SharedTrack maps (max 25)." },
+        "activeListeners": { "type": "object", "description": "Bounded map of active listener UIDs to presence heartbeat timestamps (max 50)." },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "slot", "name", "isPlaying", "positionSec", "queue", "hostId", "hostUsername", "updatedBy", "updatedByUsername", "updatedAt"]
+    },
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "Public worldwide community listening room where anyone can listen, queue tracks collaboratively, and chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hostUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "currentTrack": { "type": "object", "description": "Optional currently playing track in the public live room." },
+        "isPlaying": { "type": "boolean" },
+        "positionSec": { "type": "number" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "queue": { "type": "array", "description": "Bounded collaborative queue of SharedTrack maps (max 25)." },
+        "activeListeners": { "type": "object", "description": "Bounded map of active listener UIDs to presence heartbeat timestamps (max 100)." },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "visibility", "hostId", "hostName", "hostUsername", "isPlaying", "positionSec", "queue", "updatedBy", "updatedByUsername", "createdAt", "updatedAt"]
+    },
+    "LiveRoomMessage": {
+      "title": "LiveRoomMessage",
+      "description": "Immutable public chat message or shared track card inside a worldwide live community room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderUsername": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "text": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "sharedTrack": { "type": "object", "description": "Optional compact playable track metadata shared in the live room chat." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "senderId", "senderName", "senderUsername", "text", "createdAt"]
+    },
+    "AnalyticsSummary": {
+      "title": "AnalyticsSummary",
+      "description": "Read-only platform analytics documents readable strictly by admin and lkg accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "totalPlays": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile owned strictly by userId."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique username reservation preventing duplicate handles without allowing list scraping."
+    },
+    "/userDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Verified non-PII friend directory for group invitations, writable strictly by userId."
+    },
+    "/userPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Private user privacy and EQ preferences owned strictly by userId."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "Playlists belonging strictly to userId."
+    },
+    "/users/{userId}/likedTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/LikedTrack" },
+      "description": "Saved favourite track metadata references belonging strictly to userId."
+    },
+    "/users/{userId}/listeningEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ListeningEvent" },
+      "description": "Append-only listening events owned strictly by userId."
+    },
+    "/tasteProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/TasteProfile" },
+      "description": "Compact 16-category music taste counters owned strictly by userId."
+    },
+    "/analytics/{docId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSummary" },
+      "description": "Read-only analytics snapshots strictly restricted to admin and lkg accounts."
+    },
+    "/chatGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/ChatGroup" },
+      "description": "Private chat groups accessible strictly by members listed in memberIds."
+    },
+    "/groupInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Private group invitations readable by sender, recipient, or group members; recipient joins group on acceptance."
+    },
+    "/chatGroups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Real-time immutable messages inside a private chat group, gated on parent membership."
+    },
+    "/chatGroups/{groupId}/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GroupListeningRoom" },
+      "description": "Two synchronized private listening rooms (room_1, room_2) per chat group, gated strictly on parent membership."
+    },
+    "/liveRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "Public worldwide community listening rooms readable by anyone and collaboratively updated by verified users."
+    },
+    "/liveRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveRoomMessage" },
+      "description": "Immutable live community chat messages inside a public live room."
+    }
+  }
+}

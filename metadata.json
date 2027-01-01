@@ -1,0 +1,6 @@
+{
+  "name": "JUSTICE x KOVA",
+  "description": "Multi-source music streaming, live listening rooms, group chat, and AI music assistant powered by KOVA search engine and Justice social UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

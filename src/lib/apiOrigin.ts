@@ -87,29 +87,76 @@ export function setRuntimeApiBaseUrl(url: string): string {
   return normalized;
 }
 
+export function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    if (typeof input === 'string' && input.startsWith('/api/')) {
+      return fetch(resolveApiUrl(input), init);
+    }
+    if (
+      typeof window !== 'undefined' &&
+      input instanceof URL &&
+      input.origin === window.location.origin &&
+      input.pathname.startsWith('/api/')
+    ) {
+      return fetch(resolveApiUrl(`${input.pathname}${input.search}`), init);
+    }
+  } catch {
+    // Fall through to native fetch
+  }
+  return fetch(input, init);
+}
+
 let fetchBridgeInstalled = false;
 
 /**
- * Installs a lightweight window.fetch wrapper so relative `/api/*` calls automatically
- * route to the cloud Node.js/Express backend when running inside the Capacitor Android APK.
- * Standard web browsers stay completely unaffected (same-origin).
+ * Installs a safe window.fetch wrapper only when a remote backend origin is active
+ * (e.g. Capacitor Android APK) and the runtime allows redefining window.fetch.
+ * Standard web browsers stay completely unaffected and getter-only runtimes never throw.
  */
-export function installApiOriginFetchBridge(): void {
-  if (fetchBridgeInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') return;
-  fetchBridgeInstalled = true;
-  const nativeFetch = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    try {
-      if (typeof input === 'string' && input.startsWith('/api/')) {
-        const rewritten = resolveApiUrl(input);
-        if (rewritten !== input) return nativeFetch(rewritten, init);
-      } else if (input instanceof URL && input.origin === window.location.origin && input.pathname.startsWith('/api/')) {
-        const rewritten = resolveApiUrl(`${input.pathname}${input.search}`);
-        if (rewritten !== `${input.pathname}${input.search}`) return nativeFetch(rewritten, init);
-      }
-    } catch {
-      // Fall through to native fetch
+export function installApiOriginFetchBridge(targetWindow?: {
+  fetch?: typeof fetch;
+  location?: { origin?: string };
+}): void {
+  if (fetchBridgeInstalled) return;
+  const win = targetWindow ?? (typeof window !== 'undefined' ? window : undefined);
+  if (!win || typeof win.fetch !== 'function') return;
+  if (!getApiBaseUrl() && !isCapacitorNativeOrigin()) return;
+
+  try {
+    const desc = Object.getOwnPropertyDescriptor(win, 'fetch');
+    if (desc && desc.configurable === false && desc.writable === false) {
+      return;
     }
-    return nativeFetch(input, init);
-  };
+
+    const nativeFetch = win.fetch.bind(win);
+    const bridgedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      try {
+        if (typeof input === 'string' && input.startsWith('/api/')) {
+          const rewritten = resolveApiUrl(input);
+          if (rewritten !== input) return nativeFetch(rewritten, init);
+        } else if (
+          input instanceof URL &&
+          win.location?.origin &&
+          input.origin === win.location.origin &&
+          input.pathname.startsWith('/api/')
+        ) {
+          const rewritten = resolveApiUrl(`${input.pathname}${input.search}`);
+          if (rewritten !== `${input.pathname}${input.search}`) return nativeFetch(rewritten, init);
+        }
+      } catch {
+        // Fall through to native fetch
+      }
+      return nativeFetch(input, init);
+    };
+
+    Object.defineProperty(win, 'fetch', {
+      value: bridgedFetch,
+      configurable: true,
+      writable: true,
+    });
+    fetchBridgeInstalled = true;
+  } catch {
+    // Getter-only window.fetch in sandboxed iframes — apiFetch & resolveApiUrl handle routing cleanly
+  }
 }
+

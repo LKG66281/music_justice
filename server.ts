@@ -222,8 +222,11 @@ async function createServer() {
     next();
   });
 
-  const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
-  const firebaseConfigured = fs.existsSync(firebaseConfigPath) || Boolean(process.env.VITE_FIREBASE_API_KEY?.trim());
+  const firebaseConfigPath = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ].find((p) => fs.existsSync(p));
+  const firebaseConfigured = Boolean(firebaseConfigPath) || Boolean(process.env.VITE_FIREBASE_API_KEY?.trim());
   const geminiConfigured = Boolean(
     process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
   );
@@ -248,12 +251,29 @@ async function createServer() {
       downloader: 'none',
       cookiesPath: null,
     }));
+    const safeHttps = (raw?: string): string | null => {
+      const trimmed = String(raw || '').trim();
+      if (!trimmed || !/^https:\/\//i.test(trimmed)) return null;
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === 'https:' ? parsed.toString() : null;
+      } catch {
+        return null;
+      }
+    };
     res.json({
       ok: true,
       ytdlpAvailable: Boolean(tools.ytdlpPath),
       allowOnDeviceExtractor: process.env.DISABLE_ON_DEVICE_YTDLP !== '1',
       latestYtDlpChannel: 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest',
       minSupportedAndroidExtractor: '0.18.1',
+      downloads: {
+        android: safeHttps(process.env.ANDROID_APK_URL),
+        windows: safeHttps(process.env.WINDOWS_APP_URL),
+        macos: safeHttps(process.env.MACOS_APP_URL),
+        ios: safeHttps(process.env.IOS_APP_URL),
+        linux: safeHttps(process.env.LINUX_APP_URL),
+      },
     });
   });
 
@@ -1403,10 +1423,19 @@ async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distDir)) {
+    const distDir = [
+      path.resolve(__dirname),
+      path.resolve(__dirname, 'dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ].find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+
+    if (distDir) {
       app.use(express.static(distDir));
-      app.get('*', (_req: Request, res: Response) => {
+      app.get('*', (req: Request, res: Response, next) => {
+        if (req.path.startsWith('/api/')) {
+          next();
+          return;
+        }
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

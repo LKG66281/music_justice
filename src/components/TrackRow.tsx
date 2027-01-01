@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { usePlayer } from '../context/PlayerContext';
 import { formatDuration } from '../lib/format';
 import type { Track } from '../types/music';
+import { DynamicText } from './DynamicText';
 import { SafeImage } from './SafeImage';
 
 interface TrackRowProps {
@@ -84,12 +85,13 @@ export function TrackRow({ track, queueContext }: TrackRowProps) {
 
           <div className="min-w-0 flex-1 overflow-hidden">
             <p className={`truncate text-sm font-medium ${active ? 'text-[#E34855]' : 'text-[#F4F1F2]'}`}>
-              {track.title}
+              <DynamicText text={track.title} animKey={track.id} />
             </p>
             <p className="truncate text-xs text-[#A1A1AA]">
-              {track.artist}
-              {track.album ? ` · ${track.album}` : track.genre ? ` · ${track.genre}` : ''}
-              {track.releaseYear ? ` · ${track.releaseYear}` : ''}
+              <DynamicText
+                text={`${track.artist}${track.album ? ` · ${track.album}` : track.genre ? ` · ${track.genre}` : ''}${track.releaseYear ? ` · ${track.releaseYear}` : ''}`}
+                animKey={`${track.id}:meta`}
+              />
             </p>
           </div>
         </button>

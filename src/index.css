@@ -453,6 +453,112 @@ input[type="range"].sona-slider-overlay::-moz-range-track {
   scrollbar-width: none;
 }
 
+/* Dynamic Mode random text entrance animations */
+@keyframes dtRainChar {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--dt-dx, 0px), var(--dt-dy, -42px), 0) rotate(var(--dt-rot, -6deg));
+  }
+  72% {
+    opacity: 1;
+    transform: translate3d(0, 3px, 0) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+
+@keyframes dtScatterChar {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--dt-dx, 18px), var(--dt-dy, -18px), 0) scale(0.7) rotate(var(--dt-rot, 8deg));
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes dtDropChar {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, var(--dt-dy, -26px), 0) scaleY(1.25) rotate(var(--dt-rot, 5deg));
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scaleY(0.96) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1) rotate(0deg);
+  }
+}
+
+@keyframes dtIrisReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+    filter: blur(6px);
+    clip-path: circle(0% at 50% 50%);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.03);
+    filter: blur(0);
+    clip-path: circle(85% at 50% 50%);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+    clip-path: circle(150% at 50% 50%);
+  }
+}
+
+@keyframes dtRiseBlur {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+    filter: blur(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+}
+
+.dt-char {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.dt-char-rain {
+  animation: dtRainChar 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dt-char-scatter {
+  animation: dtScatterChar 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dt-char-drop {
+  animation: dtDropChar 480ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.dt-block-iris {
+  display: inline-block;
+  transform-origin: center;
+  animation: dtIrisReveal 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity, clip-path, filter;
+}
+
+.dt-block-rise {
+  display: inline-block;
+  animation: dtRiseBlur 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, filter;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

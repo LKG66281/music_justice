@@ -1,6 +1,7 @@
 import { WifiOff, X } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { Component, useCallback, useState, type ReactNode } from 'react';
 import { AmbientCanvas } from './components/AmbientCanvas';
+import { AppDownloadBanner } from './components/AppDownloadBanner';
 import { CreateChatGroupModal } from './components/CreateChatGroupModal';
 import { FloatingAIChat } from './components/FloatingAIChat';
 import { FullPlayer } from './components/FullPlayer';
@@ -90,6 +91,8 @@ function AppShell() {
             <RobotModeToggle />
           </header>
 
+          <AppDownloadBanner />
+
           {!isOnline && (
             <div
               role="status"
@@ -145,14 +148,53 @@ function AppShell() {
   );
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected rendering error' };
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-[#0F0F12] px-6 text-center text-[#E6E6EE]">
+          <div className="hud-panel max-w-md border-[#2C2C36] bg-[#16161C] p-6">
+            <h1 className="font-display text-lg font-bold text-[#FF2A3B]">JUSTICE x KOVA</h1>
+            <p className="mt-2 text-sm text-[#A1A1B5]">
+              Something interrupted the screen ({this.state.message}).
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="hud-btn mt-4 min-h-[42px] bg-[#FF2A3B] px-5 text-xs font-semibold text-[#0F0F12]"
+            >
+              Reload App
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <PlayerProvider>
-      <ChatProvider>
-        <RoomsProvider>
-          <AppShell />
-        </RoomsProvider>
-      </ChatProvider>
-    </PlayerProvider>
+    <AppErrorBoundary>
+      <PlayerProvider>
+        <ChatProvider>
+          <RoomsProvider>
+            <AppShell />
+          </RoomsProvider>
+        </ChatProvider>
+      </PlayerProvider>
+    </AppErrorBoundary>
   );
 }

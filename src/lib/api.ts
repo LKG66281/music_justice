@@ -1,4 +1,5 @@
 import type { Album, Artist, ProviderStatusInfo, Track } from '../types/music';
+import { apiFetch } from './apiOrigin';
 import {
   cacheYouTubePopular,
   cacheYouTubeSearch,
@@ -58,13 +59,13 @@ export interface AssistantResponse {
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  const res = await fetch('/api/health');
+  const res = await apiFetch('/api/health');
   if (!res.ok) throw new Error(`Health check failed (${res.status}).`);
   return res.json();
 }
 
 export async function fetchProvidersStatus(): Promise<ProvidersStatusResponse> {
-  const res = await fetch('/api/providers/status');
+  const res = await apiFetch('/api/providers/status');
   if (!res.ok) throw new Error(`Unable to fetch provider status (${res.status}).`);
   return res.json();
 }
@@ -83,7 +84,7 @@ export async function fetchTrendingTracks(options: {
   if (options.genre && options.genre !== 'All') {
     params.set('genre', options.genre);
   }
-  const res = await fetch(`/api/catalogue/trending?${params.toString()}`);
+  const res = await apiFetch(`/api/catalogue/trending?${params.toString()}`);
   const data = (await res.json()) as CatalogueSearchResponse<Track>;
   if (!res.ok) {
     throw new Error(data.error || `Unable to fetch trending tracks (${res.status}).`);
@@ -105,7 +106,7 @@ export async function fetchJamendoPopular(options: {
   if (options.tag && options.tag !== 'all') {
     params.set('tag', options.tag);
   }
-  const res = await fetch(`/api/catalogue/jamendo/popular?${params.toString()}`);
+  const res = await apiFetch(`/api/catalogue/jamendo/popular?${params.toString()}`);
   const data = (await res.json()) as CatalogueSearchResponse<Track>;
   if (!res.ok) {
     throw new Error(data.error || `Unable to fetch Jamendo tracks (${res.status}).`);
@@ -125,7 +126,7 @@ export async function fetchYouTubePopular(limit = 10): Promise<CatalogueSearchRe
     };
   }
 
-  const res = await fetch(`/api/catalogue/youtube/popular?limit=${encodeURIComponent(String(limit))}`);
+  const res = await apiFetch(`/api/catalogue/youtube/popular?limit=${encodeURIComponent(String(limit))}`);
   const data = (await res.json()) as CatalogueSearchResponse<Track>;
   if (!res.ok) {
     throw new Error(data.error || `Unable to fetch YouTube Music tracks (${res.status}).`);
@@ -148,7 +149,7 @@ export async function fetchRadioStations(options: {
   if (options.tag && options.tag !== 'all') {
     params.set('tag', options.tag);
   }
-  const res = await fetch(`/api/catalogue/radio?${params.toString()}`);
+  const res = await apiFetch(`/api/catalogue/radio?${params.toString()}`);
   const data = (await res.json()) as CatalogueSearchResponse<Track>;
   if (!res.ok) {
     throw new Error(data.error || `Unable to load live radio stations (${res.status}).`);
@@ -186,7 +187,7 @@ export async function searchCatalogue<T = Track>(
 
   let res: Response;
   try {
-    res = await fetch(`/api/catalogue/search?${params.toString()}`);
+    res = await apiFetch(`/api/catalogue/search?${params.toString()}`);
   } catch (err) {
     // Only fall back to localStorage cache when the server is unreachable
     if (type === 'tracks' && provider === 'youtube') {
@@ -228,7 +229,7 @@ export async function searchCatalogue<T = Track>(
 }
 
 export async function fetchPlaylistTracks(providerId: string, playlistId: string): Promise<Track[]> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/catalogue/playlist/${encodeURIComponent(providerId)}/${encodeURIComponent(playlistId)}`
   );
   if (!res.ok) return [];
@@ -242,7 +243,7 @@ export async function fetchTrackById(providerId: string, trackId: string): Promi
     if (cached) return cached;
   }
 
-  const res = await fetch(`/api/catalogue/track/${encodeURIComponent(providerId)}/${encodeURIComponent(trackId)}`);
+  const res = await apiFetch(`/api/catalogue/track/${encodeURIComponent(providerId)}/${encodeURIComponent(trackId)}`);
   if (!res.ok) return null;
   const track = (await res.json()) as Track;
   if (track?.providerId === 'youtube') {
@@ -263,7 +264,7 @@ export async function sendAssistantMessage(payload: {
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
   try {
-    const res = await fetch('/api/ai/assistant', {
+    const res = await apiFetch('/api/ai/assistant', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -322,7 +323,7 @@ export async function pickBestTrackWithAI(payload: {
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
   try {
-    const res = await fetch('/api/ai/pick-track', {
+    const res = await apiFetch('/api/ai/pick-track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

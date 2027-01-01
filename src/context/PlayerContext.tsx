@@ -15,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { fetchTrackById, searchCatalogue } from '../lib/api';
-import { resolveApiUrl } from '../lib/apiOrigin';
+import { apiFetch, resolveApiUrl } from '../lib/apiOrigin';
 import {
   canUseOnDeviceYtDlp,
   isAndroidYtDlpAvailable,
@@ -247,7 +247,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytdlpAvailableRef = useRef<boolean | null>(null);
 
   useEffect(() => {
-    fetch('/api/client-config')
+    apiFetch('/api/client-config')
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg: { ytdlpAvailable?: boolean; allowOnDeviceExtractor?: boolean } | null) => {
         if (cfg) {
@@ -257,7 +257,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
           return;
         }
-        return fetch('/api/ytdlp-audio?mode=info')
+        return apiFetch('/api/ytdlp-audio?mode=info')
           .then((r) => (r.ok ? r.json() : null))
           .then((info: { ytdlpAvailable?: boolean } | null) => {
             ytdlpAvailableRef.current = Boolean(info?.ytdlpAvailable);
@@ -1300,7 +1300,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           duration: String(effectiveTrack.durationSec || 0),
           broad: '1',
         });
-        fetch(`/api/full-audio?${params.toString()}`)
+        apiFetch(`/api/full-audio?${params.toString()}`)
           .then((r) => r.json())
           .then((data: {
             ok?: boolean;

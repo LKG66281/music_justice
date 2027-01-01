@@ -59,10 +59,17 @@ export function StartupIntro({ onComplete }: StartupIntroProps) {
     if (typeof window === 'undefined') return false;
     if (new URLSearchParams(window.location.search).get('autostart') === '1') return false;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    // Skip fullscreen blackout inside embedded preview iframes or collapsed containers so content is immediately visible
+    try {
+      if (window.self !== window.top) return false;
+    } catch {
+      return false;
+    }
+    if (window.innerWidth < 10 || window.innerHeight < 10) return false;
     try {
       return window.sessionStorage.getItem(SESSION_KEY) !== '1';
     } catch {
-      return true;
+      return false;
     }
   });
 
@@ -94,6 +101,15 @@ export function StartupIntro({ onComplete }: StartupIntroProps) {
     let rafId = 0;
     const width = window.innerWidth;
     const height = window.innerHeight;
+    if (width < 10 || height < 10) {
+      setVisible(false);
+      onComplete();
+      return;
+    }
+    const failsafeTimer = window.setTimeout(() => {
+      setVisible(false);
+      onComplete();
+    }, 2350);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
@@ -170,10 +186,10 @@ export function StartupIntro({ onComplete }: StartupIntroProps) {
       const elapsed = now - t0;
       ctx.clearRect(0, 0, width, height);
 
-      // Obsidian backdrop sweeps transparent as particles burst outward
-      let bgAlpha = 1;
+      // Semi-transparent backdrop sweeps transparent as particles burst outward
+      let bgAlpha = 0.82;
       if (elapsed > POP_END) {
-        bgAlpha = Math.max(0, 1 - (elapsed - POP_END) / 680);
+        bgAlpha = Math.max(0, 0.82 * (1 - (elapsed - POP_END) / 680));
       }
       if (bgAlpha > 0.01) {
         ctx.fillStyle = `rgba(15, 15, 18, ${bgAlpha.toFixed(3)})`;
@@ -294,6 +310,7 @@ export function StartupIntro({ onComplete }: StartupIntroProps) {
     rafId = window.requestAnimationFrame(frame);
 
     return () => {
+      window.clearTimeout(failsafeTimer);
       window.cancelAnimationFrame(rafId);
     };
   }, [visible, onComplete]);

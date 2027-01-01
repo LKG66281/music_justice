@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getApiBaseUrl,
+  installApiOriginFetchBridge,
   isCapacitorNativeOrigin,
   normalizeApiBaseUrl,
   resolveApiUrl,
@@ -40,4 +41,16 @@ test('resolveApiUrl rewrites /api/* paths on Capacitor native origin and leaves 
     configuredBaseUrl: 'https://music.example.com',
   };
   assert.equal(resolveApiUrl('/api/health', sameOriginSignals), '/api/health');
+});
+
+test('installApiOriginFetchBridge never throws when window.fetch is getter-only', () => {
+  const getterOnlyWin = { location: { origin: 'https://localhost' } } as {
+    fetch?: typeof fetch;
+    location?: { origin?: string };
+  };
+  Object.defineProperty(getterOnlyWin, 'fetch', {
+    get: () => fetch,
+    configurable: false,
+  });
+  assert.doesNotThrow(() => installApiOriginFetchBridge(getterOnlyWin));
 });

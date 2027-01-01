@@ -20,6 +20,7 @@ import {
 } from '../../lib/recommendations';
 import { pickProportionalCategories, scoreTrackByMoodWeights } from '../../lib/tasteProfile';
 import type { Track } from '../../types/music';
+import { DynamicText } from '../DynamicText';
 import { SafeImage } from '../SafeImage';
 import { TrackRow } from '../TrackRow';
 
@@ -331,7 +332,7 @@ export function HomeScreen() {
           <div className="space-y-4">
             <p className="font-display text-xs font-semibold tracking-[0.18em] text-[var(--accent-color)]">JUSTICE</p>
             <h1 className="font-display text-4xl font-bold tracking-tight text-[#F4F1F2] sm:text-5xl lg:text-[52px] lg:leading-[1.08]">
-              Made for listening together.
+              <DynamicText text="Made for listening together." animKey="home-hero" />
             </h1>
           </div>
 
@@ -371,7 +372,7 @@ export function HomeScreen() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F4F1F2]">
-                Suggested for your mood
+                <DynamicText text="Suggested for your mood" animKey="home-mood" />
               </h2>
             </div>
             <button
@@ -406,7 +407,7 @@ export function HomeScreen() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F4F1F2]">
-              Trending Now
+              <DynamicText text="Trending Now" animKey="home-trending" />
             </h2>
             <p className="mt-1 text-sm text-[#A1A1AA]">
               Explore by timeframe and genre
@@ -493,7 +494,7 @@ export function HomeScreen() {
             <div className="flex items-center gap-2">
               <Radio className="h-5 w-5 text-[#E34855]" aria-hidden="true" />
               <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F4F1F2]">
-                Live Radio
+                <DynamicText text="Live Radio" animKey="home-radio" />
               </h2>
             </div>
             <p className="mt-1 text-sm text-[#A1A1AA]">
@@ -635,7 +636,9 @@ export function HomeScreen() {
       <section className="space-y-5">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F4F1F2]">Mood Collections</h2>
+            <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F4F1F2]">
+              <DynamicText text="Mood Collections" animKey="home-collections" />
+            </h2>
             <p className="mt-1 text-sm text-[#A1A1AA]">Pick a mood to start exploring</p>
           </div>
           <button

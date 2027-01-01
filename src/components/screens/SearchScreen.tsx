@@ -6,6 +6,7 @@ import {
   searchCatalogue,
 } from '../../lib/api';
 import type { Album, Artist, Track } from '../../types/music';
+import { DynamicText } from '../DynamicText';
 import { SafeImage } from '../SafeImage';
 import { TrackRow } from '../TrackRow';
 
@@ -157,9 +158,14 @@ export function SearchScreen() {
   return (
     <div className="space-y-7">
       <div>
-        <h1 className="font-display text-3xl font-bold tracking-tight text-[#F4F1F2]">Search</h1>
+        <h1 className="font-display text-3xl font-bold tracking-tight text-[#F4F1F2]">
+          <DynamicText text="Search" animKey="search-h1" />
+        </h1>
         <p className="mt-1 text-sm text-[#A1A1AA]">
-          Find songs, artists, albums, YouTube Music tracks, and live radio.
+          <DynamicText
+            text="Find songs, artists, albums, YouTube Music tracks, and live radio."
+            animKey="search-sub"
+          />
         </p>
       </div>
 
@@ -254,9 +260,11 @@ export function SearchScreen() {
                   : 'Playlist'}
               </p>
               <h2 className="mt-0.5 truncate font-display text-xl font-bold text-[#F4F1F2]">
-                {openedCollection.title}
+                <DynamicText text={openedCollection.title} animKey={openedCollection.id} />
               </h2>
-              <p className="mt-0.5 text-sm text-[#A1A1AA]">{openedCollection.artist}</p>
+              <p className="mt-0.5 text-sm text-[#A1A1AA]">
+                <DynamicText text={openedCollection.artist} animKey={`${openedCollection.id}:a`} />
+              </p>
             </div>
           </div>
 
@@ -287,13 +295,17 @@ export function SearchScreen() {
         ) : (
           <div className="space-y-3">
             <p className="text-xs text-[#A1A1AA]">
-              Showing {tracks.length} playable results for “{searchedQuery}”
-              {sourceCounts
-                ? ` · ${Object.entries(sourceCounts)
-                    .filter(([, count]) => count > 0)
-                    .map(([k, count]) => `${k[0].toUpperCase() + k.slice(1)} ${count}`)
-                    .join(', ')}`
-                : ''}
+              <DynamicText
+                text={`Showing ${tracks.length} playable results for “${searchedQuery}”${
+                  sourceCounts
+                    ? ` · ${Object.entries(sourceCounts)
+                        .filter(([, count]) => count > 0)
+                        .map(([k, count]) => `${k[0].toUpperCase() + k.slice(1)} ${count}`)
+                        .join(', ')}`
+                    : ''
+                }`}
+                animKey={`${searchedQuery}:${tracks.length}`}
+              />
             </p>
             <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#121217]">
               {tracks.map((track) => (
@@ -334,9 +346,14 @@ export function SearchScreen() {
                 >
                   <SafeImage src={artist.artworkUrl} alt={artist.name} className="h-11 w-11 shrink-0 rounded-full border border-white/[0.08]" />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[#F4F1F2]">{artist.name}</p>
+                    <p className="truncate text-sm font-semibold text-[#F4F1F2]">
+                      <DynamicText text={artist.name} animKey={artist.id} />
+                    </p>
                     <p className="mt-0.5 truncate text-xs text-[#A1A1AA]">
-                      {artist.genres.length > 0 ? artist.genres[0] : 'Artist'}
+                      <DynamicText
+                        text={artist.genres.length > 0 ? artist.genres[0] : 'Artist'}
+                        animKey={`${artist.id}:g`}
+                      />
                     </p>
                   </div>
                 </button>
@@ -382,10 +399,14 @@ export function SearchScreen() {
                     />
                   </div>
                   <div className="p-3.5">
-                    <p className="truncate text-sm font-semibold text-[#F4F1F2]">{album.title}</p>
+                    <p className="truncate text-sm font-semibold text-[#F4F1F2]">
+                      <DynamicText text={album.title} animKey={album.id} />
+                    </p>
                     <p className="mt-0.5 truncate text-xs text-[#A1A1AA]">
-                      {album.artist}
-                      {album.trackCount ? ` · ${album.trackCount} tracks` : ''}
+                      <DynamicText
+                        text={`${album.artist}${album.trackCount ? ` · ${album.trackCount} tracks` : ''}`}
+                        animKey={`${album.id}:m`}
+                      />
                     </p>
                     <p className="mt-1 text-[11px] text-[#E34855]">
                       {album.providerId === 'archive' ? 'Open collection' : 'Open tracks'}
@@ -421,7 +442,7 @@ export function SearchScreen() {
                 onClick={() => jumpToTrackSearch(chip.query)}
                 className="hud-btn min-h-[42px] border-2 border-[#2C2C36] bg-[#16161C] px-4 py-2 font-display text-xs font-medium text-[#E6E6EE] transition-colors hover:border-[#FF2A3B]/70 hover:bg-[#1C1C24] whitespace-nowrap"
               >
-                {chip.label}
+                <DynamicText text={chip.label} animKey={`chip-${chip.label}`} />
               </button>
             ))}
           </div>

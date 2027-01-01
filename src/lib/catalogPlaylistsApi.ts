@@ -1,4 +1,5 @@
 import type { Track } from '../types/music';
+import { apiFetch } from './apiOrigin';
 
 export type CatalogPlaylistSyncMode = 'mirror' | 'append_only';
 export type CatalogPlaylistSourceType = 'youtube' | 'manual' | 'ai';
@@ -73,7 +74,7 @@ async function parseJsonOrThrow<T>(res: Response, fallbackMsg: string): Promise<
 
 export async function fetchCatalogQuota(): Promise<QuotaSummary | null> {
   try {
-    const res = await fetch('/api/playlists/quota');
+    const res = await apiFetch('/api/playlists/quota');
     if (!res.ok) return null;
     return (await res.json()) as QuotaSummary;
   } catch {
@@ -89,7 +90,7 @@ function authHeaders(idToken?: string | null, extra: Record<string, string> = {}
 }
 
 export async function runCatalogDedupe(idToken: string): Promise<CatalogDedupeResult> {
-  const res = await fetch('/api/playlists/dedupe', {
+  const res = await apiFetch('/api/playlists/dedupe', {
     method: 'POST',
     headers: authHeaders(idToken),
   });
@@ -97,7 +98,7 @@ export async function runCatalogDedupe(idToken: string): Promise<CatalogDedupeRe
 }
 
 export async function fetchCatalogPlaylists(idToken?: string | null): Promise<CatalogPlaylistSummary[]> {
-  const res = await fetch('/api/playlists', {
+  const res = await apiFetch('/api/playlists', {
     headers: authHeaders(idToken),
   });
   const data = await parseJsonOrThrow<{ items?: CatalogPlaylistSummary[] }>(
@@ -111,7 +112,7 @@ export async function fetchCatalogPlaylistDetail(
   id: string,
   idToken?: string | null
 ): Promise<CatalogPlaylistWithTracks> {
-  const res = await fetch(`/api/playlists/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}`, {
     headers: authHeaders(idToken),
   });
   return parseJsonOrThrow<CatalogPlaylistWithTracks>(res, 'Could not load playlist tracks');
@@ -124,7 +125,7 @@ export async function createCatalogPlaylist(input: {
   sourceType?: 'manual' | 'ai';
   videoIds?: string[];
 }): Promise<CatalogPlaylistWithTracks> {
-  const res = await fetch('/api/playlists', {
+  const res = await apiFetch('/api/playlists', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -147,7 +148,7 @@ export async function importYouTubeCatalogPlaylist(
   syncedFromYouTube: boolean;
   quotaUnitsUsed: number;
 }> {
-  const res = await fetch('/api/playlists/import-youtube', {
+  const res = await apiFetch('/api/playlists/import-youtube', {
     method: 'POST',
     headers: authHeaders(idToken, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(input),
@@ -160,7 +161,7 @@ export async function updateCatalogPlaylistMeta(
   patch: { name?: string; customName?: string; tags?: string[] | string; syncMode?: CatalogPlaylistSyncMode },
   idToken?: string | null
 ): Promise<CatalogPlaylistWithTracks> {
-  const res = await fetch(`/api/playlists/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: authHeaders(idToken, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(patch),
@@ -177,7 +178,7 @@ export async function syncCatalogPlaylist(
   syncedFromYouTube: boolean;
   quotaUnitsUsed: number;
 }> {
-  const res = await fetch(`/api/playlists/${encodeURIComponent(id)}/sync`, {
+  const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}/sync`, {
     method: 'POST',
     headers: authHeaders(idToken),
   });
@@ -185,14 +186,14 @@ export async function syncCatalogPlaylist(
 }
 
 export async function deleteCatalogPlaylistById(id: string): Promise<void> {
-  const res = await fetch(`/api/playlists/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
   await parseJsonOrThrow(res, 'Could not delete playlist');
 }
 
 export async function removeCatalogPlaylistItem(id: string, videoId: string): Promise<CatalogPlaylistWithTracks> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/playlists/${encodeURIComponent(id)}/items/${encodeURIComponent(videoId)}`,
     { method: 'DELETE' }
   );
@@ -203,7 +204,7 @@ export async function reorderCatalogPlaylist(
   id: string,
   videoIds: string[]
 ): Promise<CatalogPlaylistWithTracks> {
-  const res = await fetch(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
+  const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}/reorder`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ videoIds }),
@@ -217,7 +218,7 @@ export async function resolveCatalogPlaylist(input: {
   tags?: string[];
 }): Promise<ResolvePlaylistResponse | null> {
   try {
-    const res = await fetch('/api/playlists/resolve', {
+    const res = await apiFetch('/api/playlists/resolve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),

@@ -3,6 +3,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { usePlayer } from '../../context/PlayerContext';
+import { apiFetch } from '../../lib/apiOrigin';
 import { db, isFirebaseConfigured } from '../../lib/firebase';
 import { getTopTasteCategories, TASTE_CATEGORIES } from '../../lib/tasteProfile';
 import {
@@ -163,7 +164,7 @@ export function ProfileScreen() {
     setUsernameStatus('checking');
     const timer = window.setTimeout(() => {
       if (!isFirebaseConfigured) {
-        fetch(`/api/social/usernames/check?username=${encodeURIComponent(trimmed)}&uid=${encodeURIComponent(user.uid)}`)
+        apiFetch(`/api/social/usernames/check?username=${encodeURIComponent(trimmed)}&uid=${encodeURIComponent(user.uid)}`)
           .then((r) => r.json())
           .then((res: { status?: 'available' | 'taken' | 'invalid' }) => {
             if (!cancelled) setUsernameStatus(res.status || 'idle');

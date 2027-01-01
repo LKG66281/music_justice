@@ -1,3 +1,5 @@
+import { apiFetch } from './apiOrigin';
+
 const SESSION_KEY = 'justice_analytics_session_id_v1';
 const INSTALL_REPORTED_KEY = 'justice_pwa_install_reported_v1';
 
@@ -54,7 +56,7 @@ export function trackAnalyticsEvent(event: AnalyticsEventPayload): void {
   });
 
   try {
-    fetch('/api/analytics/event', {
+    apiFetch('/api/analytics/event', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -168,7 +170,7 @@ export interface AnalyticsSummaryResponse {
 }
 
 export async function fetchAnalyticsSummary(idToken: string): Promise<AnalyticsSummaryResponse> {
-  const res = await fetch('/api/analytics/summary', {
+  const res = await apiFetch('/api/analytics/summary', {
     headers: {
       Authorization: `Bearer ${idToken}`,
     },

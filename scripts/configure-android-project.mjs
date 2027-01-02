@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const rootDir = process.cwd();
 const androidDir = path.join(rootDir, 'android');
@@ -10,7 +11,7 @@ const isBetaClone =
   process.env.KOVA_BETA_CLONE === 'true' ||
   process.env.NEXT_PUBLIC_KOVA_BETA_BUILD === '1';
 const targetAppId = isBetaClone ? 'com.xeno.kova.beta' : 'com.xeno.kova';
-const appDisplayName = isBetaClone ? 'KOVA Beta' : 'KOVA';
+const appDisplayName = isBetaClone ? 'JUSTICE Beta' : 'JUSTICE';
 const widgetScheme = isBetaClone ? 'kova-beta' : 'kova';
 
 if (!fs.existsSync(resDir)) {
@@ -126,18 +127,79 @@ if (fs.existsSync(splashSrc)) {
   }
 }
 
-// 3a. Copy static widget picker preview & default sunset artwork PNGs (nodpi)
+// 3a. Copy static widget picker preview & default sunset artwork PNGs (nodpi).
+//     If source PNGs are absent from build/icons/android/drawable-nodpi, synthesize valid
+//     fallback PNGs so R.drawable.* and BitmapFactory.decodeResource always succeed.
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function buildFallbackGradientPng(width, height, topRgb, bottomRgb) {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  const cx = width / 2;
+  const cy = height / 2;
+  const maxR = Math.hypot(cx, cy);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (width * 4 + 1);
+    raw[rowStart] = 0; // filter byte: None
+    const ty = y / Math.max(1, height - 1);
+    for (let x = 0; x < width; x++) {
+      const idx = rowStart + 1 + x * 4;
+      const d = Math.hypot(x - cx, y - cy) / maxR;
+      const glow = Math.max(0, 1 - d * 1.15);
+      const r = Math.min(255, Math.round(topRgb[0] * (1 - ty) + bottomRgb[0] * ty + glow * 45));
+      const g = Math.min(255, Math.round(topRgb[1] * (1 - ty) + bottomRgb[1] * ty + glow * 16));
+      const b = Math.min(255, Math.round(topRgb[2] * (1 - ty) + bottomRgb[2] * ty + glow * 20));
+      raw[idx] = r;
+      raw[idx + 1] = g;
+      raw[idx + 2] = b;
+      raw[idx + 3] = 255;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // color type: RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+  const idat = zlib.deflateSync(raw);
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([sig, pngChunk('IHDR', ihdr), pngChunk('IDAT', idat), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
 const drawableNodpiDir = path.join(resDir, 'drawable-nodpi');
 fs.mkdirSync(drawableNodpiDir, { recursive: true });
-for (const nodpiFile of [
-  'kova_turntable_preview.png',
-  'kova_tiles_preview.png',
-  'kova_turntable_art_default.png',
-  'kova_tiles_art_default.png',
+for (const spec of [
+  { file: 'kova_turntable_preview.png', w: 256, h: 160, top: [255, 42, 59], bottom: [24, 18, 22] },
+  { file: 'kova_tiles_preview.png', w: 256, h: 160, top: [255, 118, 66], bottom: [22, 18, 24] },
+  { file: 'kova_turntable_art_default.png', w: 256, h: 256, top: [255, 42, 59], bottom: [28, 16, 22] },
+  { file: 'kova_tiles_art_default.png', w: 256, h: 256, top: [241, 138, 72], bottom: [28, 18, 24] },
 ]) {
-  const srcNodpi = path.join(iconsSrcDir, 'drawable-nodpi', nodpiFile);
+  const srcNodpi = path.join(iconsSrcDir, 'drawable-nodpi', spec.file);
+  const dstNodpi = path.join(drawableNodpiDir, spec.file);
   if (fs.existsSync(srcNodpi)) {
-    fs.copyFileSync(srcNodpi, path.join(drawableNodpiDir, nodpiFile));
+    fs.copyFileSync(srcNodpi, dstNodpi);
+  } else if (!fs.existsSync(dstNodpi)) {
+    fs.writeFileSync(dstNodpi, buildFallbackGradientPng(spec.w, spec.h, spec.top, spec.bottom));
   }
 }
 

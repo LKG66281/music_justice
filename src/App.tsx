@@ -173,7 +173,7 @@ class AppErrorBoundary extends Component<
       return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-[#0F0F12] px-6 text-center text-[#E6E6EE]">
           <div className="hud-panel max-w-md border-[#2C2C36] bg-[#16161C] p-6">
-            <h1 className="font-display text-lg font-bold text-[#FF2A3B]">JUSTICE x KOVA</h1>
+            <h1 className="font-display text-lg font-bold text-[#FF2A3B]">JUSTICE</h1>
             <p className="mt-2 text-sm text-[#A1A1B5]">
               Something interrupted the screen ({this.state.message}).
             </p>

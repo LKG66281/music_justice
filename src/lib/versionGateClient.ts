@@ -231,7 +231,7 @@ export function evaluateClientConfigGate(
         cfg.message ||
         (belowMin
           ? `Your app version v${currentVersion} is below the required minimum v${minSupportedVersion}.`
-          : `An update to v${latestVersion} is required to continue using JUSTICE x KOVA.`),
+          : `An update to v${latestVersion} is required to continue using JUSTICE.`),
     });
   }
 

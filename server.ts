@@ -2123,7 +2123,7 @@ async function createServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`JUSTICE x KOVA server listening on http://localhost:${PORT} (firebase=${firebaseConfigured}, gemini=${geminiConfigured})`);
+    console.log(`JUSTICE server listening on http://localhost:${PORT} (firebase=${firebaseConfigured}, gemini=${geminiConfigured})`);
   });
 }
 

@@ -143,7 +143,7 @@ export async function runMusicAssistant(payload: {
     .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.text || '').slice(0, 400)}`)
     .join('\n');
 
-  const systemInstruction = `You are Justice AI, the music DJ & social companion inside the JUSTICE x KOVA music app.
+  const systemInstruction = `You are Justice AI, the music DJ & social companion inside the JUSTICE music app.
 The app uses KOVA's multi-source music fetching engine (JioSaavn, Audius, Archive.org, Deezer, iTunes, YouTube Music) to search and stream real full-length tracks, plus Justice's private chat groups, 2 private group listening rooms, public live listening rooms, playlists, and robot mascot.
 Respond warmly, concisely, and naturally in the user's language (English/Hinglish/Hindi).
 Return structured JSON matching the schema with executable actions when the user asks you to do something:

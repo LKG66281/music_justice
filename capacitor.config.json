@@ -1,6 +1,6 @@
 {
   "appId": "com.xeno.kova",
-  "appName": "JUSTICE x KOVA",
+  "appName": "JUSTICE",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "server": {

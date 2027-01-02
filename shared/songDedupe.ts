@@ -18,11 +18,14 @@ export interface DedupeTrackLike {
 export interface NormalizedSongRecord {
   video_id: string;
   title: string;
+  song_name: string;
   artist_name: string;
   description: string | null;
   duration_sec: number | null;
   version: string;
   is_remix: boolean;
+  track_type: 'normal' | 'remix';
+  ai_verified: boolean;
   tags: string[];
   search_tags: string;
   canonical_key: string | null;
@@ -133,10 +136,13 @@ export function extractNormalizedSongRecord(input: {
   videoId: string;
   title: string;
   artistName: string;
+  songName?: string | null;
   description?: string | null;
   durationSec?: number | null;
   version?: string;
   isRemix?: boolean;
+  trackType?: 'normal' | 'remix';
+  aiVerified?: boolean;
   tags?: string[];
   searchQuery?: string;
 }): NormalizedSongRecord | null {
@@ -152,10 +158,26 @@ export function extractNormalizedSongRecord(input: {
 
   const version = inferSongVersion(title, input.version);
   const is_remix = Boolean(
-    input.isRemix ||
+    input.trackType === 'remix' ||
+      input.isRemix ||
       version === 'remix' ||
       /\b(remix|flip|mashup|edit|rework|slowed|reverb|lofi|lo-fi)\b/i.test(title),
   );
+  const track_type: 'normal' | 'remix' =
+    input.trackType === 'remix' || is_remix ? 'remix' : 'normal';
+  const ai_verified = Boolean(input.aiVerified);
+  const cleanedFromTitle = title
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(
+      /\s*\((?:official[^)]*|music video|lyric(?:s| video)?|audio(?: only)?|visualizer|hd|4k|hq|full song|full video|video song)\)\s*/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const song_name = (input.songName || cleanedFromTitle || title)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
   const rawDur = Number(input.durationSec ?? 0);
   const duration_sec = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : null;
   const description = input.description
@@ -178,6 +200,7 @@ export function extractNormalizedSongRecord(input: {
 
   const search_tags = mergeSearchTagsText(
     [
+      normalizeSongIdentityPart(song_name),
       normalizeSongIdentityPart(title),
       normalizeSongIdentityPart(artist_name),
       ...queryTagTokens,
@@ -189,7 +212,7 @@ export function extractNormalizedSongRecord(input: {
   );
 
   const canonical_key = getSongIdentityKey({
-    title,
+    title: song_name || title,
     artist: artist_name,
     version,
   });
@@ -197,11 +220,14 @@ export function extractNormalizedSongRecord(input: {
   return {
     video_id,
     title,
+    song_name,
     artist_name,
     description,
     duration_sec,
     version,
     is_remix,
+    track_type,
+    ai_verified,
     tags,
     search_tags,
     canonical_key,

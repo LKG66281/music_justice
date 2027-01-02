@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractYouTubeApiErrorReason,
   isQuotaExhaustedApiError,
   parseIso8601Duration,
   searchYouTubeWithStrictWaterfall,
@@ -53,6 +54,23 @@ test('isQuotaExhaustedApiError matches quota/limit errors only', () => {
   assert.equal(isQuotaExhaustedApiError(403, '{"error":{"errors":[{"reason":"dailyLimitExceeded"}]}}'), true);
   assert.equal(isQuotaExhaustedApiError(403, '{"error":{"errors":[{"reason":"keyInvalid"}]}}'), false);
   assert.equal(isQuotaExhaustedApiError(500, 'quotaExceeded'), false);
+});
+
+test('extractYouTubeApiErrorReason parses reason/message and redacts API keys', () => {
+  const parsed = extractYouTubeApiErrorReason(
+    403,
+    JSON.stringify({
+      error: {
+        message: 'API key AIzaSyFakeKey1234567890 is invalid for key=secret123.',
+        errors: [{ reason: 'keyInvalid' }],
+      },
+    }),
+  );
+  assert.equal(parsed.includes('http_403: keyInvalid'), true);
+  assert.equal(parsed.includes('AIzaSyFakeKey1234567890'), false);
+  assert.equal(parsed.includes('secret123'), false);
+  assert.equal(parsed.includes('[redacted]'), true);
+  assert.equal(extractYouTubeApiErrorReason(400, 'not json'), 'http_400');
 });
 
 test('cache-miss saving is enabled by default and disabled only with SUPABASE_DISABLE_CACHE_WRITES=1', async () => {
@@ -265,6 +283,7 @@ test('Non-quota YouTube API error does NOT trigger scraper fallback', async () =
           },
         });
         assert.equal(res.source, 'youtube_api_error');
+        assert.equal(res.quotaReason?.includes('keyInvalid'), true);
         assert.equal(scraperCalled, false);
       },
     );

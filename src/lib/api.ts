@@ -48,6 +48,8 @@ export interface CatalogueSearchResponse<T = Track | Artist | Album> {
   page?: number;
   hasMore?: boolean;
   sourceCounts?: Record<string, number>;
+  youtubeSource?: string;
+  youtubeQuotaReason?: string | null;
   debugLogs?: string[];
 }
 
@@ -229,8 +231,10 @@ export async function searchCatalogue<T = Track>(
   if (res.ok && type === 'tracks' && Array.isArray(data.items)) {
     const trackItems = data.items as unknown as Track[];
     if (provider === 'youtube') {
-      cacheYouTubeSearch(query, limit, page, trackItems);
-    } else {
+      if (trackItems.length > 0) {
+        cacheYouTubeSearch(query, limit, page, trackItems);
+      }
+    } else if (trackItems.length > 0) {
       cacheYouTubeTracks(trackItems);
     }
   }

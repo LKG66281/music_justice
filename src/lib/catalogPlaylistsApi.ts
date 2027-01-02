@@ -4,6 +4,8 @@ import { apiFetch } from './apiOrigin';
 export type CatalogPlaylistSyncMode = 'mirror' | 'append_only';
 export type CatalogPlaylistSourceType = 'youtube' | 'manual' | 'ai';
 
+export type CatalogPlaylistRemixType = 'normal' | 'remix' | 'semi';
+
 export interface CatalogPlaylistSummary {
   id: string;
   name: string;
@@ -13,6 +15,10 @@ export interface CatalogPlaylistSummary {
   source_type: CatalogPlaylistSourceType;
   sync_mode: CatalogPlaylistSyncMode;
   tags: string[];
+  mood?: string | null;
+  artist?: string | null;
+  remix_type?: CatalogPlaylistRemixType;
+  description?: string | null;
   last_synced_at: string | null;
   created_at: string;
   track_count: number;
@@ -133,6 +139,20 @@ export async function createCatalogPlaylist(input: {
   return parseJsonOrThrow<CatalogPlaylistWithTracks>(res, 'Could not create playlist');
 }
 
+export interface ImportYouTubePlaylistResponse {
+  playlist: CatalogPlaylistWithTracks;
+  importedNewSongs: number;
+  reusedExistingSongs?: number;
+  rejectedNonSongs?: number;
+  mergedIntoExisting?: boolean;
+  mergedReason?: string | null;
+  syncedFromYouTube: boolean;
+  quotaUnitsUsed: number;
+  aiTagStatus?: 'verified' | 'unconfigured' | 'error';
+  aiError?: string;
+  source?: 'youtube_api' | 'scraper_fallback' | 'cache';
+}
+
 export async function importYouTubeCatalogPlaylist(
   input: {
     youtubePlaylistId: string;
@@ -142,18 +162,13 @@ export async function importYouTubeCatalogPlaylist(
     forceSync?: boolean;
   },
   idToken?: string | null
-): Promise<{
-  playlist: CatalogPlaylistWithTracks;
-  importedNewSongs: number;
-  syncedFromYouTube: boolean;
-  quotaUnitsUsed: number;
-}> {
+): Promise<ImportYouTubePlaylistResponse> {
   const res = await apiFetch('/api/playlists/import-youtube', {
     method: 'POST',
     headers: authHeaders(idToken, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(input),
   });
-  return parseJsonOrThrow(res, 'Could not import YouTube playlist');
+  return parseJsonOrThrow<ImportYouTubePlaylistResponse>(res, 'Could not import YouTube playlist');
 }
 
 export async function updateCatalogPlaylistMeta(
@@ -172,17 +187,12 @@ export async function updateCatalogPlaylistMeta(
 export async function syncCatalogPlaylist(
   id: string,
   idToken?: string | null
-): Promise<{
-  playlist: CatalogPlaylistWithTracks;
-  importedNewSongs: number;
-  syncedFromYouTube: boolean;
-  quotaUnitsUsed: number;
-}> {
+): Promise<ImportYouTubePlaylistResponse> {
   const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}/sync`, {
     method: 'POST',
     headers: authHeaders(idToken),
   });
-  return parseJsonOrThrow(res, 'Could not sync playlist');
+  return parseJsonOrThrow<ImportYouTubePlaylistResponse>(res, 'Could not sync playlist');
 }
 
 export async function deleteCatalogPlaylistById(id: string): Promise<void> {

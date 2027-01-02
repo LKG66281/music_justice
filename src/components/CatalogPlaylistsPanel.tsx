@@ -5,13 +5,15 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   X,
   Youtube,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { usePlayer } from '../context/PlayerContext';
+import { computeFuzzyMatchScore } from '../../shared/fuzzySearch';
 import {
   createCatalogPlaylist,
   deleteCatalogPlaylistById,
@@ -62,6 +64,9 @@ export function CatalogPlaylistsPanel() {
   const [ytSyncMode, setYtSyncMode] = useState<CatalogPlaylistSyncMode>('append_only');
   const [importing, setImporting] = useState(false);
 
+  // Fuzzy playlist search filter
+  const [playlistFilterQuery, setPlaylistFilterQuery] = useState('');
+
   const getOptionalToken = useCallback(async () => {
     if (!user) return null;
     try {
@@ -110,6 +115,10 @@ export function CatalogPlaylistsPanel() {
                 custom_name: detail.custom_name,
                 track_count: detail.track_count,
                 tags: detail.tags,
+                mood: detail.mood,
+                artist: detail.artist,
+                remix_type: detail.remix_type,
+                description: detail.description,
                 sync_mode: detail.sync_mode,
                 last_synced_at: detail.last_synced_at,
               }
@@ -219,11 +228,35 @@ export function CatalogPlaylistsPanel() {
       const quotaInfo = await fetchCatalogQuota();
       if (quotaInfo) setQuota(quotaInfo);
       const displayLabel = result.playlist.custom_name || result.playlist.name;
+      const parts: string[] = [];
+      if (result.syncedFromYouTube) {
+        parts.push(
+          result.mergedIntoExisting
+            ? result.mergedReason || `Merged into "${displayLabel}"`
+            : `Imported "${displayLabel}"`,
+        );
+        parts.push(`${result.playlist.track_count} tracks`);
+        parts.push(`${result.importedNewSongs} new`);
+        if (result.reusedExistingSongs && result.reusedExistingSongs > 0) {
+          parts.push(`${result.reusedExistingSongs} linked existing`);
+        }
+        if (result.rejectedNonSongs && result.rejectedNonSongs > 0) {
+          parts.push(`${result.rejectedNonSongs} non-music skipped`);
+        }
+        if (result.aiTagStatus === 'verified') {
+          parts.push(`AI tags: ${result.playlist.remix_type || 'normal'}`);
+        } else if (result.aiTagStatus === 'unconfigured') {
+          parts.push('AI verification skipped (GEMINI_API_KEY not set)');
+        } else if (result.aiTagStatus === 'error') {
+          parts.push(`AI tag error${result.aiError ? `: ${result.aiError}` : ''}`);
+        }
+        parts.push(`${result.quotaUnitsUsed} quota units`);
+      } else {
+        parts.push(`Loaded "${displayLabel}" from cache (${result.playlist.track_count} tracks, 0 YouTube quota).`);
+      }
       setNotice({
         kind: 'ok',
-        text: result.syncedFromYouTube
-          ? `Imported "${displayLabel}" (canonical: "${result.playlist.name}", ${result.playlist.track_count} tracks, ${result.importedNewSongs} new songs, ${result.quotaUnitsUsed} quota units).`
-          : `Loaded "${displayLabel}" from cache (${result.playlist.track_count} tracks, 0 YouTube quota).`,
+        text: parts.join(' · '),
       });
     } catch (err) {
       setNotice({
@@ -281,9 +314,17 @@ export function CatalogPlaylistsPanel() {
       );
       const quotaInfo = await fetchCatalogQuota();
       if (quotaInfo) setQuota(quotaInfo);
+      const reusedPart =
+        result.reusedExistingSongs && result.reusedExistingSongs > 0
+          ? `, ${result.reusedExistingSongs} linked existing`
+          : '';
+      const rejectedPart =
+        result.rejectedNonSongs && result.rejectedNonSongs > 0
+          ? `, ${result.rejectedNonSongs} skipped`
+          : '';
       setNotice({
         kind: 'ok',
-        text: `Synced "${result.playlist.name}" (${result.importedNewSongs} new songs, ${result.quotaUnitsUsed} quota units).`,
+        text: `Synced "${result.playlist.name}" (${result.importedNewSongs} new${reusedPart}${rejectedPart}, ${result.quotaUnitsUsed} quota units).`,
       });
     } catch (err) {
       setNotice({
@@ -384,6 +425,28 @@ export function CatalogPlaylistsPanel() {
   const quotaPct = quota
     ? Math.min(100, Math.round((quota.totalUnitsUsed / Math.max(1, quota.dailyCap)) * 100))
     : 0;
+
+  const filteredPlaylists = useMemo(() => {
+    const q = playlistFilterQuery.trim();
+    if (!q) return playlists;
+    return playlists
+      .map((pl) => {
+        const detail = detailsById[pl.id];
+        const trackTitles = detail
+          ? detail.tracks.map((t) => `${t.songName || t.title} ${t.artist}`).join(' ')
+          : '';
+        const match = computeFuzzyMatchScore(q, {
+          title: `${pl.custom_name || ''} ${pl.name} ${pl.source_title || ''} ${trackTitles}`.trim(),
+          artist: pl.artist || '',
+          mood: pl.mood || '',
+          tags: [...(pl.tags || []), pl.remix_type || ''],
+        });
+        return { pl, match };
+      })
+      .filter((entry) => entry.match.isMatch)
+      .sort((a, b) => b.match.score - a.match.score)
+      .map((entry) => entry.pl);
+  }, [playlists, playlistFilterQuery, detailsById]);
 
   return (
     <div className="space-y-6">
@@ -582,6 +645,23 @@ export function CatalogPlaylistsPanel() {
         </div>
       )}
 
+      {/* Fuzzy search bar for Shared Catalog playlists */}
+      {!loading && playlists.length > 0 && (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A1A1AA]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={playlistFilterQuery}
+            onChange={(e) => setPlaylistFilterQuery(e.target.value)}
+            placeholder="Search shared playlists (typo-tolerant: song, artist, mood, remix/semi)…"
+            className="h-11 w-full rounded-lg border border-white/[0.08] bg-[#121217] pl-10 pr-4 text-sm text-[#F4F1F2] placeholder:text-[#71717A] focus:border-[var(--accent-color)] focus:outline-none"
+          />
+        </div>
+      )}
+
       {/* Playlist list */}
       {loading ? (
         <div className="rounded-xl border border-white/[0.08] bg-[#121217] px-6 py-10 text-center text-xs text-[#A1A1AA]">
@@ -596,12 +676,21 @@ export function CatalogPlaylistsPanel() {
             Import a YouTube playlist ID above or create a manual playlist to enable 0-quota auto-queueing.
           </p>
         </div>
+      ) : filteredPlaylists.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/[0.12] bg-[#121217]/50 px-6 py-8 text-center text-xs text-[#A1A1AA]">
+          No shared playlists matched “{playlistFilterQuery}”.
+        </div>
       ) : (
         <div className="space-y-4">
-          {playlists.map((pl) => {
+          {filteredPlaylists.map((pl) => {
             const expanded = expandedId === pl.id;
             const detail = detailsById[pl.id];
             const isBusy = busyId === pl.id;
+            const metaLineParts = [
+              pl.mood ? `mood: ${pl.mood}` : '',
+              pl.artist ? `artist: ${pl.artist}` : '',
+              pl.remix_type ? `remix: ${pl.remix_type}` : '',
+            ].filter(Boolean);
 
             return (
               <div key={pl.id} className="rounded-xl border border-white/[0.08] bg-[#121217] p-5">
@@ -632,8 +721,13 @@ export function CatalogPlaylistsPanel() {
                         ? ` · Synced ${formatRelativeTime(pl.last_synced_at)}`
                         : ''}
                     </p>
+                    {metaLineParts.length > 0 && (
+                      <p className="mt-1 truncate font-mono text-[11px] text-[#D4D4D8]">
+                        {metaLineParts.join(' · ')}
+                      </p>
+                    )}
                     {pl.tags.length > 0 && (
-                      <p className="mt-1.5 truncate font-mono text-[11px] text-[#71717A]">
+                      <p className="mt-1 truncate font-mono text-[11px] text-[#71717A]">
                         {pl.tags.join(' · ')}
                       </p>
                     )}
@@ -712,8 +806,13 @@ export function CatalogPlaylistsPanel() {
                                 className="h-9 w-9 shrink-0 rounded-md border border-white/[0.08]"
                               />
                               <div className="min-w-0">
-                                <p className="truncate text-sm text-[#F4F1F2]">{track.title}</p>
-                                <p className="truncate text-xs text-[#A1A1AA]">{track.artist}</p>
+                                <p className="truncate text-sm text-[#F4F1F2]">
+                                  {track.songName || track.title}
+                                </p>
+                                <p className="truncate text-xs text-[#A1A1AA]">
+                                  {track.artist} · {track.trackType || (track.isRemix ? 'remix' : 'normal')}
+                                  {track.aiVerified ? ' · verified' : ''}
+                                </p>
                               </div>
                             </button>
                             <div className="flex items-center gap-0.5">

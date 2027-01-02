@@ -35,6 +35,25 @@ function formatSourceLabel(key: string): string {
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
+function formatYouTubeIssueNotice(
+  source: string | null,
+  reason: string | null,
+): string | null {
+  if (!source) return null;
+  if (source === 'youtube_api_unconfigured') {
+    return 'YouTube search is not configured on this server (missing YOUTUBE_API_KEY). Add YOUTUBE_API_KEY in server secrets, or set ALLOW_YOUTUBE_SCRAPER_FALLBACK=1 to enable fallback search.';
+  }
+  if (source === 'youtube_api_error') {
+    const detail = reason ? ` (${reason})` : '';
+    return `YouTube Data API returned an error${detail}. Check your API key, API enablement, or key restrictions.`;
+  }
+  if (source === 'quota_exhausted_no_results') {
+    const detail = reason ? ` (${reason})` : '';
+    return `YouTube Data API daily quota is exhausted${detail} and fallback search returned no tracks.`;
+  }
+  return null;
+}
+
 const CATEGORY_CHIPS: Array<{ label: string; query: string }> = [
   { label: 'Romantic Songs', query: 'romantic songs' },
   { label: 'Sad Songs', query: 'sad songs' },
@@ -55,6 +74,8 @@ export function SearchScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [sourceCounts, setSourceCounts] = useState<Record<string, number> | null>(null);
   const [allSourceCounts, setAllSourceCounts] = useState<Record<string, number> | null>(null);
+  const [youtubeSource, setYoutubeSource] = useState<string | null>(null);
+  const [youtubeQuotaReason, setYoutubeQuotaReason] = useState<string | null>(null);
   const lastQueryRef = useRef('');
 
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -86,6 +107,10 @@ export function SearchScreen() {
         }
       }
       setError(null);
+      if (!append) {
+        setYoutubeSource(null);
+        setYoutubeQuotaReason(null);
+      }
       setSearchedQuery(trimmed);
 
       if (!append) {
@@ -121,6 +146,10 @@ export function SearchScreen() {
           setSourceCounts(data.sourceCounts ?? null);
           if (provider === 'all' && data.sourceCounts) {
             setAllSourceCounts(data.sourceCounts);
+          }
+          if (provider === 'youtube' || provider === 'all') {
+            setYoutubeSource(data.youtubeSource ?? null);
+            setYoutubeQuotaReason(data.youtubeQuotaReason ?? null);
           }
           setHasMore(Boolean(data.hasMore));
           setPage(nextPage);
@@ -379,13 +408,34 @@ export function SearchScreen() {
       )}
 
       {/* Results: Tracks */}
-      {!loading && !openedCollection && searchedQuery && activeTab === 'tracks' && (
-        tracks.length === 0 ? (
+      {!loading && !openedCollection && searchedQuery && activeTab === 'tracks' && (() => {
+        const ytIssue = formatYouTubeIssueNotice(youtubeSource, youtubeQuotaReason);
+        const showInlineYtNotice =
+          Boolean(ytIssue) &&
+          (sourceFilter === 'youtube' || sourceFilter === 'all') &&
+          (sourceCounts?.youtube ?? 0) === 0;
+
+        return tracks.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/[0.12] bg-[#121217]/50 px-6 py-10 text-center text-sm text-[#A1A1AA]">
-            No matching tracks or stations found for “{searchedQuery}”. Try another keyword.
+            {showInlineYtNotice ? (
+              <div className="mx-auto max-w-xl space-y-2">
+                <p className="font-medium text-[#F4F1F2]">{ytIssue}</p>
+                <p className="text-xs text-[#A1A1AA]">
+                  No playable tracks found for “{searchedQuery}”.
+                </p>
+              </div>
+            ) : (
+              <>No matching tracks or stations found for “{searchedQuery}”. Try another keyword.</>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
+            {showInlineYtNotice && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-[#E34855]/30 bg-[var(--accent-soft)]/15 px-4 py-3 text-xs text-[#F4F1F2]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#E34855]" aria-hidden="true" />
+                <p>{ytIssue}</p>
+              </div>
+            )}
             <p className="text-xs text-[#A1A1AA]">
               <DynamicText
                 text={`Showing ${tracks.length} playable results for “${searchedQuery}”${
@@ -425,8 +475,8 @@ export function SearchScreen() {
               </div>
             )}
           </div>
-        )
-      )}
+        );
+      })()}
 
       {/* Results: Artists */}
       {!loading && !openedCollection && searchedQuery && activeTab === 'artists' && (

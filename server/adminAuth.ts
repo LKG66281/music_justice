@@ -230,3 +230,47 @@ export async function verifyAdminRequest(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Optionally resolves the authenticated Firebase user's UID from a Bearer ID token.
+ * Returns null if no token is provided or if verification fails.
+ */
+export async function verifyOptionalFirebaseUser(
+  req: Request,
+): Promise<{ uid: string; email: string | null } | null> {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+  if (!match || !match[1]) return null;
+  const idToken = match[1].trim();
+  const cfg = getFirebaseServerConfig();
+  if (!cfg.apiKey || !cfg.projectId) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: controller.signal,
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      users?: Array<{ localId?: string; email?: string }>;
+    };
+    const user = data.users?.[0];
+    if (!user?.localId) return null;
+    return {
+      uid: user.localId,
+      email: (user.email || '').trim().toLowerCase() || null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

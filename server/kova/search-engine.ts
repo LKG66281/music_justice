@@ -1,4 +1,5 @@
 import type { ArtistProfile, LiveAlbumCard, Track } from './types';
+import { computeFuzzyMatchScore } from '../../shared/fuzzySearch.ts';
 
 export type SearchMode = 'all' | 'songs' | 'artists' | 'albums';
 
@@ -76,6 +77,17 @@ export function scoreSongSearchRelevance(
       titleScore = 54;
     } else if (coverage > 0) {
       titleScore = Math.round(coverage * 34);
+    }
+  }
+
+  // YouTube-style fuzzy fallback for typos, transpositions, and missing vowels (e.g. "jo tum meray ho")
+  if (titleScore < 90) {
+    const fuzzy = computeFuzzyMatchScore(rawQuery, {
+      title: track.title,
+      artist: track.artist,
+    });
+    if (fuzzy.isMatch && fuzzy.score >= 52) {
+      titleScore = Math.max(titleScore, Math.round(fuzzy.score * 1.15));
     }
   }
 

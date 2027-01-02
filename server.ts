@@ -82,9 +82,20 @@ import {
   isServerYtDlpAllowedByAdmin,
   updateAdminRuntimeSettings,
 } from './server/adminControlStore.ts';
-import { verifyAdminRequest } from './server/adminAuth.ts';
+import { verifyAdminRequest, verifyOptionalFirebaseUser } from './server/adminAuth.ts';
 import { runThirdPartyHealthCheck } from './server/providerHealth.ts';
 import { scoreSongSearchRelevance } from './server/kova/search-engine.ts';
+import {
+  createManualCatalogPlaylist,
+  deleteCatalogPlaylist,
+  getCatalogPlaylistDetail,
+  importOrSyncYouTubePlaylist,
+  listCatalogPlaylists,
+  removeCatalogPlaylistTrack,
+  reorderCatalogPlaylistItems,
+  resolveCatalogPlaylistFuzzy,
+  updateCatalogPlaylist,
+} from './server/youtubePlaylists.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1073,6 +1084,7 @@ async function createServer() {
           page,
           limit,
           scraperFallback: runYouTubeScraperFallback,
+          discoverPlaylists: page === 1,
         });
         rememberAdapterTracks(ytRes.tracks);
         res.json({
@@ -1113,6 +1125,7 @@ async function createServer() {
               page,
               limit: Math.min(24, limit),
               scraperFallback: runYouTubeScraperFallback,
+              discoverPlaylists: page === 1,
             })
           : Promise.resolve(null),
       ]);
@@ -1844,6 +1857,195 @@ async function createServer() {
     const probeYoutubeApi = req.query.probeYoutube === '1' || req.query.probeYoutube === 'true';
     const report = await runThirdPartyHealthCheck({ forceRefresh, probeYoutubeApi });
     res.json(report);
+  });
+
+  // ===== SHARED CATALOG RELATIONAL PLAYLISTS (SUPABASE + AI TAGGING + DEDUPE) =====
+  app.get('/api/playlists/quota', async (_req: Request, res: Response) => {
+    try {
+      const status = await getYouTubeQuotaStatus();
+      res.json({
+        dayUtc: status.dayUtc,
+        totalUnitsUsed: status.totalUnits,
+        dailyCap: status.dailyCap,
+        youtubeDailyLimit: 10000,
+        remainingDaily: Math.max(0, status.dailyCap - status.totalUnits),
+        remainingOfYouTubeLimit: Math.max(0, 10000 - status.totalUnits),
+        searchDailyCap: status.searchDailyCap,
+        searchCooldownMs: 0,
+        playlistSyncTtlMs: Number(process.env.YOUTUBE_PLAYLIST_SYNC_TTL_MS || 1000 * 60 * 60 * 6),
+        buckets: {
+          'search.list': status.searchUnits,
+          'playlistItems.list': status.playlistItemsUnits,
+          'videos.list': status.videosUnits,
+          'playlists.list': status.playlistsUnits,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to read YouTube quota.' });
+    }
+  });
+
+  app.get('/api/playlists', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const items = await listCatalogPlaylists(actor?.uid || null);
+      res.json({ items });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to load shared catalog playlists.' });
+    }
+  });
+
+  app.post('/api/playlists/import-youtube', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const youtubePlaylistId = String(req.body?.youtubePlaylistId || req.body?.url || '').trim();
+      if (!youtubePlaylistId) {
+        res.status(400).json({ error: 'Provide a YouTube playlist URL or ID.' });
+        return;
+      }
+      const result = await importOrSyncYouTubePlaylist({
+        youtubePlaylistIdOrUrl: youtubePlaylistId,
+        customName: typeof req.body?.name === 'string' ? req.body.name : undefined,
+        tags: req.body?.tags,
+        syncMode: req.body?.syncMode === 'mirror' ? 'mirror' : 'append_only',
+        forceSync: Boolean(req.body?.forceSync),
+        userId: actor?.uid || null,
+      });
+      rememberAdapterTracks(result.playlist.tracks);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not import YouTube playlist.',
+      });
+    }
+  });
+
+  app.post('/api/playlists/resolve', async (req: Request, res: Response) => {
+    try {
+      const result = await resolveCatalogPlaylistFuzzy({
+        query: String(req.body?.query || ''),
+        seedVideoId: typeof req.body?.seedVideoId === 'string' ? req.body.seedVideoId : undefined,
+        tags: Array.isArray(req.body?.tags) ? req.body.tags : undefined,
+      });
+      if (result.orderedTracks.length > 0) {
+        rememberAdapterTracks(result.orderedTracks);
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not resolve playlist.' });
+    }
+  });
+
+  app.post('/api/playlists', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const created = await createManualCatalogPlaylist({
+        name: String(req.body?.name || ''),
+        tags: req.body?.tags,
+        syncMode: req.body?.syncMode === 'mirror' ? 'mirror' : 'append_only',
+        sourceType: req.body?.sourceType === 'ai' ? 'ai' : 'manual',
+        videoIds: Array.isArray(req.body?.videoIds) ? req.body.videoIds : undefined,
+        userId: actor?.uid || null,
+      });
+      res.status(201).json(created);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create playlist.' });
+    }
+  });
+
+  app.get('/api/playlists/:id', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const detail = await getCatalogPlaylistDetail(String(req.params.id || ''), actor?.uid || null);
+      if (!detail) {
+        res.status(404).json({ error: 'Playlist not found.' });
+        return;
+      }
+      rememberAdapterTracks(detail.tracks);
+      res.json(detail);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Could not load playlist.' });
+    }
+  });
+
+  app.patch('/api/playlists/:id', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const updated = await updateCatalogPlaylist(
+        String(req.params.id || ''),
+        {
+          name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+          customName: typeof req.body?.customName === 'string' ? req.body.customName : undefined,
+          tags: req.body?.tags,
+          syncMode: req.body?.syncMode,
+        },
+        actor?.uid || null,
+      );
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not update playlist.' });
+    }
+  });
+
+  app.post('/api/playlists/:id/sync', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const existing = await getCatalogPlaylistDetail(String(req.params.id || ''), actor?.uid || null);
+      if (!existing?.youtube_playlist_id) {
+        res.status(404).json({ error: 'This playlist is not linked to a YouTube playlist.' });
+        return;
+      }
+      const result = await importOrSyncYouTubePlaylist({
+        youtubePlaylistIdOrUrl: existing.youtube_playlist_id,
+        syncMode: existing.sync_mode,
+        forceSync: true,
+        userId: actor?.uid || null,
+      });
+      rememberAdapterTracks(result.playlist.tracks);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not sync playlist.' });
+    }
+  });
+
+  app.delete('/api/playlists/:id', async (req: Request, res: Response) => {
+    try {
+      await deleteCatalogPlaylist(String(req.params.id || ''));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not delete playlist.' });
+    }
+  });
+
+  app.delete('/api/playlists/:id/items/:videoId', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const updated = await removeCatalogPlaylistTrack(
+        String(req.params.id || ''),
+        String(req.params.videoId || ''),
+        actor?.uid || null,
+      );
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not remove track.' });
+    }
+  });
+
+  app.put('/api/playlists/:id/reorder', async (req: Request, res: Response) => {
+    try {
+      const actor = await verifyOptionalFirebaseUser(req);
+      const videoIds = Array.isArray(req.body?.videoIds)
+        ? req.body.videoIds.map((v: unknown) => String(v || '').trim()).filter(Boolean)
+        : [];
+      const updated = await reorderCatalogPlaylistItems(
+        String(req.params.id || ''),
+        videoIds,
+        actor?.uid || null,
+      );
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Could not reorder playlist tracks.' });
+    }
   });
 
   app.post('/api/playlists/dedupe', async (req: Request, res: Response) => {

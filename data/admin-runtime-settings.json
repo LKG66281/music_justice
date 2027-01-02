@@ -6,18 +6,18 @@
     "updatedBy": null
   },
   "telemetry": {
-    "cacheHits": 3,
-    "apiFetches": 3,
-    "scraperFetches": 3,
-    "apiErrors": 3,
+    "cacheHits": 6,
+    "apiFetches": 6,
+    "scraperFetches": 6,
+    "apiErrors": 6,
     "totalInserted": 0,
     "totalUpdated": 0,
-    "totalSkippedDuplicates": 3,
+    "totalSkippedDuplicates": 6,
     "saveErrors": 0,
     "lastSource": "scraper_quota_fallback",
-    "lastFetchedAt": "2027-01-02T11:29:13.297Z",
+    "lastFetchedAt": "2027-01-02T12:36:59.611Z",
     "lastQuery": "Believer",
-    "lastError": "http_403",
+    "lastError": "http_403: keyInvalid",
     "lastSaveStats": {
       "attempted": 1,
       "inserted": 0,
@@ -27,6 +27,180 @@
       "skippedDisabled": false
     },
     "recentLogs": [
+      {
+        "id": "myeep1zv_ca84",
+        "timestamp": "2027-01-02T12:36:59.611Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "scraper_quota_fallback",
+        "returnedCount": 1,
+        "quotaReason": "http_403: quotaExceeded",
+        "savedStats": {
+          "attempted": 1,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 0,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myeep1zk_pbla",
+        "timestamp": "2027-01-02T12:36:59.600Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api_error",
+        "returnedCount": 0,
+        "quotaReason": "http_403: keyInvalid"
+      },
+      {
+        "id": "myeep1zd_g26y",
+        "timestamp": "2027-01-02T12:36:59.593Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api",
+        "returnedCount": 2,
+        "quotaReason": null,
+        "savedStats": {
+          "attempted": 2,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 1,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myeep1yk_djdc",
+        "timestamp": "2027-01-02T12:36:59.564Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "supabase_cache",
+        "returnedCount": 1,
+        "quotaReason": null
+      },
+      {
+        "id": "myeeo3uf_llyi",
+        "timestamp": "2027-01-02T12:36:15.351Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "scraper_quota_fallback",
+        "returnedCount": 1,
+        "quotaReason": "http_403: quotaExceeded",
+        "savedStats": {
+          "attempted": 1,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 0,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myeeo3u9_v8kx",
+        "timestamp": "2027-01-02T12:36:15.345Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api_error",
+        "returnedCount": 0,
+        "quotaReason": "http_403: keyInvalid"
+      },
+      {
+        "id": "myeeo3u3_lllf",
+        "timestamp": "2027-01-02T12:36:15.339Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api",
+        "returnedCount": 2,
+        "quotaReason": null,
+        "savedStats": {
+          "attempted": 2,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 1,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myeeo3te_q1cq",
+        "timestamp": "2027-01-02T12:36:15.314Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "supabase_cache",
+        "returnedCount": 1,
+        "quotaReason": null
+      },
+      {
+        "id": "myediesq_eurs",
+        "timestamp": "2027-01-02T12:03:49.994Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "scraper_quota_fallback",
+        "returnedCount": 1,
+        "quotaReason": "http_403: quotaExceeded",
+        "savedStats": {
+          "attempted": 1,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 0,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myediesk_qf6d",
+        "timestamp": "2027-01-02T12:03:49.988Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api_error",
+        "returnedCount": 0,
+        "quotaReason": "http_403: keyInvalid"
+      },
+      {
+        "id": "myediese_4yk7",
+        "timestamp": "2027-01-02T12:03:49.982Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api",
+        "returnedCount": 2,
+        "quotaReason": null,
+        "savedStats": {
+          "attempted": 2,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 1,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myedierw_tl6d",
+        "timestamp": "2027-01-02T12:03:49.964Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "supabase_cache",
+        "returnedCount": 1,
+        "quotaReason": null
+      },
+      {
+        "id": "myedh36y_mm2a",
+        "timestamp": "2027-01-02T12:02:48.298Z",
+        "kind": "popular",
+        "query": "popular",
+        "source": "youtube_api_unconfigured",
+        "returnedCount": 0,
+        "quotaReason": "YOUTUBE_API_KEY not configured"
+      },
+      {
+        "id": "myedh357_8l0x",
+        "timestamp": "2027-01-02T12:02:48.235Z",
+        "kind": "search",
+        "query": "believer",
+        "source": "youtube_api_unconfigured",
+        "returnedCount": 0,
+        "quotaReason": "YOUTUBE_API_KEY not configured"
+      },
       {
         "id": "myec9wep_jtey",
         "timestamp": "2027-01-02T11:29:13.297Z",
@@ -169,132 +343,6 @@
           "skippedDuplicate": 1,
           "skippedDisabled": false
         }
-      },
-      {
-        "id": "myeahd97_4mrn",
-        "timestamp": "2027-01-02T10:39:02.491Z",
-        "kind": "search",
-        "query": "Believer",
-        "source": "supabase_cache",
-        "returnedCount": 1,
-        "quotaReason": null
-      },
-      {
-        "id": "myea8pcq_9vza",
-        "timestamp": "2027-01-02T10:32:18.266Z",
-        "kind": "search",
-        "query": "romantic songs",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "myea8pcm_e3gu",
-        "timestamp": "2027-01-02T10:32:18.262Z",
-        "kind": "search",
-        "query": "english songs",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "myea8ms9_9aii",
-        "timestamp": "2027-01-02T10:32:14.937Z",
-        "kind": "popular",
-        "query": "popular",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "myea8ms4_vfep",
-        "timestamp": "2027-01-02T10:32:14.932Z",
-        "kind": "search",
-        "query": "phonk",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "myea8mqo_5177",
-        "timestamp": "2027-01-02T10:32:14.880Z",
-        "kind": "search",
-        "query": "sad songs",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye94q5o_h9nz",
-        "timestamp": "2027-01-02T10:01:13.068Z",
-        "kind": "popular",
-        "query": "popular",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye94pqc_1125",
-        "timestamp": "2027-01-02T10:01:12.516Z",
-        "kind": "search",
-        "query": "rock alternative",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye94pmn_gt32",
-        "timestamp": "2027-01-02T10:01:12.383Z",
-        "kind": "search",
-        "query": "bollywood hindi songs",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye94pmi_3zuj",
-        "timestamp": "2027-01-02T10:01:12.378Z",
-        "kind": "search",
-        "query": "pop hits",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye7s93b_7vf3",
-        "timestamp": "2027-01-02T09:23:31.463Z",
-        "kind": "popular",
-        "query": "popular",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye7s8rz_7m4y",
-        "timestamp": "2027-01-02T09:23:31.055Z",
-        "kind": "search",
-        "query": "bollywood hindi songs",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye7s8rn_osif",
-        "timestamp": "2027-01-02T09:23:31.043Z",
-        "kind": "search",
-        "query": "rock alternative",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
-      },
-      {
-        "id": "mye7s8pd_lbdh",
-        "timestamp": "2027-01-02T09:23:30.961Z",
-        "kind": "search",
-        "query": "pop hits",
-        "source": "youtube_api_unconfigured",
-        "returnedCount": 0,
-        "quotaReason": "YOUTUBE_API_KEY not configured"
       }
     ]
   }

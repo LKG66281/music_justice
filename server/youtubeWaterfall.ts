@@ -7,9 +7,14 @@ import {
   type BatchSaveStats,
 } from './supabaseCatalog.ts';
 import type { JusticeTrack } from './trackAdapter.ts';
-import { inferSongVersion, isValidYouTubeVideoId } from '../shared/songDedupe.ts';
+import { inferSongVersion, isValidYouTubeVideoId, mergeSongTags } from '../shared/songDedupe.ts';
 import { recordYouTubeWaterfallEvent } from './adminControlStore.ts';
-import { getYouTubeApiKey } from './env.ts';
+import { getGeminiApiKey, getYouTubeApiKey } from './env.ts';
+import { verifyAndTagTracksWithAI, type TrackRemixType } from './aiCatalogTagger.ts';
+import {
+  importOrSyncYouTubePlaylist,
+  searchYouTubePlaylistsForQuery,
+} from './youtubePlaylists.ts';
 
 export type YouTubeWaterfallSource =
   | 'supabase_cache'
@@ -76,6 +81,46 @@ export function isQuotaExhaustedApiError(status: number, bodyText: string): bool
   return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded|quota/i.test(
     bodyText || '',
   );
+}
+
+export function extractYouTubeApiErrorReason(status: number, bodyText: string): string {
+  const base = `http_${status}`;
+  if (!bodyText || !bodyText.trim()) return base;
+
+  let reason = '';
+  let message = '';
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: {
+        message?: string;
+        errors?: Array<{ reason?: string; message?: string }>;
+      };
+    };
+    const firstErr = Array.isArray(parsed?.error?.errors) ? parsed.error.errors[0] : undefined;
+    if (firstErr?.reason) reason = String(firstErr.reason).trim();
+    if (parsed?.error?.message) message = String(parsed.error.message).trim();
+    else if (firstErr?.message) message = String(firstErr.message).trim();
+  } catch {
+    // Non-JSON response body; keep concise HTTP code only
+  }
+
+  const sanitize = (s: string) =>
+    s
+      .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]')
+      .replace(/key=[^&\s"']+/gi, 'key=[redacted]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+
+  const cleanReason = sanitize(reason);
+  const cleanMessage = sanitize(message);
+
+  if (cleanReason && cleanMessage && cleanMessage.toLowerCase() !== cleanReason.toLowerCase()) {
+    return `${base}: ${cleanReason} — ${cleanMessage}`;
+  }
+  if (cleanReason) return `${base}: ${cleanReason}`;
+  if (cleanMessage) return `${base}: ${cleanMessage}`;
+  return base;
 }
 
 function decodeHtmlEntities(raw: string): string {
@@ -172,14 +217,91 @@ function tracksToSaveBatch(tracks: JusticeTrack[]) {
     .map((t) => ({
       videoId: (t.youtubeVideoId || t.providerTrackId || '').trim(),
       title: t.title,
+      songName: t.songName || null,
       artistName: t.artist,
       providerId: 'youtube' as const,
       description: t.description || null,
       durationSec: t.durationSec > 0 ? t.durationSec : null,
       version: t.version || inferSongVersion(t.title),
       isRemix: Boolean(t.isRemix),
+      trackType: t.trackType,
+      aiVerified: Boolean(t.aiVerified),
       tags: t.tags,
     }));
+}
+
+async function verifyAndSaveBatchWithAI(tracks: JusticeTrack[], searchQuery: string) {
+  const candidates = tracksToSaveBatch(tracks);
+  if (candidates.length === 0) {
+    return saveYouTubeTracksBatchToSupabase([], searchQuery);
+  }
+
+  // Only invoke Gemini save verification when GEMINI_API_KEY is configured
+  if (!getGeminiApiKey()) {
+    return saveYouTubeTracksBatchToSupabase(candidates, searchQuery);
+  }
+
+  const aiRes = await verifyAndTagTracksWithAI(
+    candidates.map((c) => ({
+      videoId: c.videoId,
+      title: c.title,
+      artistName: c.artistName,
+      description: c.description,
+      durationSec: c.durationSec,
+    })),
+    { searchQuery },
+  );
+
+  if (aiRes.status !== 'verified' || aiRes.results.length === 0) {
+    return saveYouTubeTracksBatchToSupabase(candidates, searchQuery);
+  }
+
+  const byId = new Map(aiRes.results.map((r) => [r.videoId, r]));
+  const approved = candidates
+    .filter((c) => {
+      const check = byId.get(c.videoId);
+      // Reject videos AI explicitly flagged as invalid or unrelated to the song query
+      return !check || check.isValidSong;
+    })
+    .map((c) => {
+      const check = byId.get(c.videoId);
+      if (!check) return c;
+      const trackType: TrackRemixType = check.type === 'remix' ? 'remix' : 'normal';
+      return {
+        ...c,
+        songName: check.songName || c.songName,
+        trackType,
+        isRemix: trackType === 'remix',
+        aiVerified: true,
+        tags: mergeSongTags(c.tags, check.tags),
+      };
+    });
+
+  return saveYouTubeTracksBatchToSupabase(approved, searchQuery);
+}
+
+function triggerBackgroundPlaylistDiscovery(query: string): void {
+  if (process.env.YOUTUBE_SAVE_SEARCH_PLAYLISTS === '0') return;
+  const cleanQ = (query || '').trim();
+  if (cleanQ.length < 3) return;
+  void (async () => {
+    try {
+      const discovered = await searchYouTubePlaylistsForQuery(cleanQ, 2);
+      for (const pl of discovered) {
+        try {
+          await importOrSyncYouTubePlaylist({
+            youtubePlaylistIdOrUrl: pl.youtubePlaylistId,
+            searchContext: cleanQ,
+            syncMode: 'append_only',
+          });
+        } catch {
+          // Best-effort background save/merge; never interrupt user search
+        }
+      }
+    } catch {
+      // Ignore background discovery failures
+    }
+  })();
 }
 
 async function fetchVideoDetailsMetered(
@@ -219,11 +341,12 @@ async function fetchVideoDetailsMetered(
 
     if (!res.ok) {
       const bodyText = await res.text().catch(() => '');
+      const reason = extractYouTubeApiErrorReason(res.status, bodyText);
       if (isQuotaExhaustedApiError(res.status, bodyText)) {
-        markYouTubeQuotaExhausted(`videos_list_http_${res.status}`);
-        return { items: [], quotaExhausted: true, error: `http_${res.status}` };
+        markYouTubeQuotaExhausted(`videos_list_${reason}`);
+        return { items: [], quotaExhausted: true, error: reason };
       }
-      return { items: [], quotaExhausted: false, error: `http_${res.status}` };
+      return { items: [], quotaExhausted: false, error: reason };
     }
 
     const data = (await res.json()) as { items?: YouTubeVideoApiItem[] };
@@ -277,11 +400,12 @@ async function runYouTubeSearchApiMetered(
 
     if (!res.ok) {
       const bodyText = await res.text().catch(() => '');
+      const reason = extractYouTubeApiErrorReason(res.status, bodyText);
       if (isQuotaExhaustedApiError(res.status, bodyText)) {
-        markYouTubeQuotaExhausted(`search_list_http_${res.status}`);
-        return { tracks: [], quotaExhausted: true, error: `http_${res.status}` };
+        markYouTubeQuotaExhausted(`search_list_${reason}`);
+        return { tracks: [], quotaExhausted: true, error: reason };
       }
-      return { tracks: [], quotaExhausted: false, error: `http_${res.status}` };
+      return { tracks: [], quotaExhausted: false, error: reason };
     }
 
     const data = (await res.json()) as { items?: YouTubeSearchApiItem[] };
@@ -368,6 +492,7 @@ export async function searchYouTubeWithStrictWaterfall(params: {
   page?: number;
   limit?: number;
   scraperFallback: ScraperFallbackFn;
+  discoverPlaylists?: boolean;
 }): Promise<YouTubeWaterfallResult> {
   const query = (params.query || '').trim();
   const page = Math.max(1, Math.floor(params.page || 1));
@@ -441,11 +566,11 @@ export async function searchYouTubeWithStrictWaterfall(params: {
   const apiRes = await runYouTubeSearchApiMetered(apiKey, query, Math.max(limit, 15));
   if (!apiRes.quotaExhausted) {
     if (apiRes.tracks.length > 0) {
-      // Batch-save ALL returned tracks from the YouTube API response (deduping before insert)
-      const savedStats = await saveYouTubeTracksBatchToSupabase(
-        tracksToSaveBatch(apiRes.tracks),
-        query,
-      );
+      // AI-verify & batch-save ALL valid returned tracks (deduping before insert)
+      const savedStats = await verifyAndSaveBatchWithAI(apiRes.tracks, query);
+      if (params.discoverPlaylists) {
+        triggerBackgroundPlaylistDiscovery(query);
+      }
       const start = (page - 1) * limit;
       const sliced = apiRes.tracks.slice(start, start + limit);
       recordYouTubeWaterfallEvent({
@@ -501,8 +626,11 @@ export async function searchYouTubeWithStrictWaterfall(params: {
   const scraped = await params.scraperFallback(query, page, limit);
   const savedStats =
     scraped.tracks.length > 0
-      ? await saveYouTubeTracksBatchToSupabase(tracksToSaveBatch(scraped.tracks), query)
+      ? await verifyAndSaveBatchWithAI(scraped.tracks, query)
       : undefined;
+  if (params.discoverPlaylists && scraped.tracks.length > 0) {
+    triggerBackgroundPlaylistDiscovery(query);
+  }
   const fallbackSource: YouTubeWaterfallSource =
     scraped.tracks.length > 0 ? 'scraper_quota_fallback' : 'quota_exhausted_no_results';
   recordYouTubeWaterfallEvent({
@@ -644,13 +772,14 @@ export async function fetchYouTubePopularWithWaterfall(params: {
         };
       }
       const bodyText = await res.text().catch(() => '');
+      const reason = extractYouTubeApiErrorReason(res.status, bodyText);
       if (!isQuotaExhaustedApiError(res.status, bodyText)) {
         recordYouTubeWaterfallEvent({
           kind: 'popular',
           query: 'popular',
           source: 'youtube_api_error',
           returnedCount: 0,
-          quotaReason: `http_${res.status}`,
+          quotaReason: reason,
         });
         return {
           tracks: [],
@@ -658,10 +787,10 @@ export async function fetchYouTubePopularWithWaterfall(params: {
           page: 1,
           hasMore: false,
           source: 'youtube_api_error',
-          quotaReason: `http_${res.status}`,
+          quotaReason: reason,
         };
       }
-      markYouTubeQuotaExhausted(`popular_videos_http_${res.status}`);
+      markYouTubeQuotaExhausted(`popular_videos_${reason}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'popular_network_error';
       recordYouTubeWaterfallEvent({

@@ -31,6 +31,9 @@ export interface JusticeTrack {
   bitrateKbps?: number;
   tags?: string[];
   isRemix?: boolean;
+  trackType?: 'normal' | 'remix';
+  songName?: string;
+  aiVerified?: boolean;
   version?: string;
   description?: string;
   youtubeVideoId?: string;

@@ -7,6 +7,7 @@ import {
   normalizeSongIdentityPart,
   type NormalizedSongRecord,
 } from '../shared/songDedupe.ts';
+import { computeFuzzyMatchScore, extractFuzzyTokens } from '../shared/fuzzySearch.ts';
 import type { JusticeTrack } from './trackAdapter.ts';
 import {
   getSupabaseEnvSource,
@@ -23,17 +24,21 @@ export type YouTubeQuotaBucket =
 export interface SupabaseSongRow {
   video_id: string;
   title: string;
+  song_name?: string | null;
   artist_name: string;
   mood?: string | null;
   search_tags?: string | null;
   tags?: string[] | null;
   is_remix?: boolean | null;
+  track_type?: string | null;
+  ai_verified?: boolean | null;
   version?: string | null;
   duration_sec?: number | null;
   description?: string | null;
   canonical_key?: string | null;
   status?: string | null;
   fetched_at?: string | null;
+  relevance_score?: number | null;
 }
 
 export interface BatchSaveStats {
@@ -125,7 +130,7 @@ function ensureCurrentUtcDay(): void {
   }
 }
 
-async function supabaseRestFetch(
+export async function supabaseRestFetch(
   pathWithQuery: string,
   init: RequestInit = {},
 ): Promise<Response | null> {
@@ -176,11 +181,15 @@ export function mapSupabaseSongRowToJusticeTrack(row: SupabaseSongRow): JusticeT
     ? row.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
     : undefined;
 
+  const trackType: 'normal' | 'remix' =
+    row.track_type === 'remix' || row.is_remix || version === 'remix' ? 'remix' : 'normal';
+
   return {
     id: `ytm-${videoId}`,
     providerId: 'youtube',
     providerTrackId: videoId,
     title: (row.title || 'Untitled').trim(),
+    songName: (row.song_name || '').trim() || undefined,
     artist: (row.artist_name || 'YouTube Music').trim(),
     album: 'YouTube Music',
     artworkUrl: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined,
@@ -193,7 +202,9 @@ export function mapSupabaseSongRowToJusticeTrack(row: SupabaseSongRow): JusticeT
     accentColor: '#FF2A3B',
     isDemoSynth: false,
     isLive: version === 'live',
-    isRemix: Boolean(row.is_remix || version === 'remix'),
+    isRemix: trackType === 'remix',
+    trackType,
+    aiVerified: Boolean(row.ai_verified),
     version,
     description: row.description || undefined,
     tags: tags && tags.length > 0 ? tags : undefined,
@@ -335,7 +346,10 @@ export function resetQuotaStateForTests(): void {
 
 /**
  * Step 1 of the strict YouTube lookup waterfall:
- * Query Supabase `public.songs` FIRST before touching YouTube Data API or scraper.
+ * Query Supabase `public.songs` FIRST using YouTube-style fuzzy search:
+ *   1. Tries migration 005 `rpc/search_songs_fuzzy` (pg_trgm similarity + word_similarity).
+ *   2. Falls back to broadened token OR ilike query + JS Damerau-Levenshtein fuzzy re-ranking
+ *      so typos, partial words, and missing vowels work even before migration 005 is run.
  */
 export async function searchSupabaseSongs(
   rawQuery: string,
@@ -349,23 +363,59 @@ export async function searchSupabaseSongs(
   const limit = Math.max(1, Math.min(48, Math.floor(options.limit || 24)));
   const offset = (page - 1) * limit;
 
+  // Non-popular queries: try migration 005 pg_trgm fuzzy RPC first
+  if (!options.popular) {
+    const clean = sanitizePostgrestLikeTerm(rawQuery);
+    if (!clean) return { tracks: [], total: 0, hasMore: false };
+
+    const rpcRes = await supabaseRestFetch('/rest/v1/rpc/search_songs_fuzzy', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_query: clean,
+        p_limit: limit + 1,
+        p_offset: offset,
+      }),
+    });
+    if (rpcRes && rpcRes.ok) {
+      try {
+        const rpcRows = (await rpcRes.json()) as SupabaseSongRow[];
+        if (Array.isArray(rpcRows) && rpcRows.length > 0) {
+          const hasMore = rpcRows.length > limit;
+          const sliced = rpcRows.slice(0, limit);
+          return {
+            tracks: sliced.map(mapSupabaseSongRowToJusticeTrack),
+            total: offset + sliced.length + (hasMore ? 1 : 0),
+            hasMore,
+          };
+        }
+      } catch {
+        // Fall through to broadened PostgREST + JS fuzzy matcher
+      }
+    }
+  }
+
+  const baseSelect =
+    'video_id,title,artist_name,mood,search_tags,tags,is_remix,version,duration_sec,description,status,fetched_at';
+  const extendedSelect = `${baseSelect},song_name,track_type,ai_verified`;
+
   const params = new URLSearchParams();
-  params.set(
-    'select',
-    'video_id,title,artist_name,mood,search_tags,tags,is_remix,version,duration_sec,description,status,fetched_at',
-  );
+  params.set('select', extendedSelect);
   params.set('status', 'eq.active');
   params.set('order', 'fetched_at.desc');
-  params.set('limit', String(limit + 1));
-  params.set('offset', String(offset));
 
-  if (!options.popular) {
+  if (options.popular) {
+    params.set('limit', String(limit + 1));
+    params.set('offset', String(offset));
+  } else {
     const clean = sanitizePostgrestLikeTerm(rawQuery);
     const norm = sanitizePostgrestLikeTerm(normalizeSongIdentityPart(rawQuery));
     if (!clean && !norm) {
       return { tracks: [], total: 0, hasMore: false };
     }
     const term = norm || clean;
+    const tokens = extractFuzzyTokens(term)
+      .filter((t) => t.length >= 2)
+      .slice(0, 5);
     const orClauses = [
       `title.ilike.*${term}*`,
       `artist_name.ilike.*${term}*`,
@@ -374,12 +424,32 @@ export async function searchSupabaseSongs(
     if (clean && clean.toLowerCase() !== term.toLowerCase()) {
       orClauses.push(`title.ilike.*${clean}*`, `artist_name.ilike.*${clean}*`);
     }
-    params.set('or', `(${orClauses.join(',')})`);
+    // Broaden with individual words & 3-char prefixes so typos like "jo tum meray ho" still hit DB candidates
+    for (const tok of tokens) {
+      const safeTok = sanitizePostgrestLikeTerm(tok);
+      if (!safeTok) continue;
+      orClauses.push(`title.ilike.*${safeTok}*`, `search_tags.ilike.*${safeTok}*`);
+      if (safeTok.length >= 4) {
+        const prefix = safeTok.slice(0, 3);
+        orClauses.push(`title.ilike.*${prefix}*`, `search_tags.ilike.*${prefix}*`);
+      }
+    }
+    const dedupedOr = Array.from(new Set(orClauses)).slice(0, 18);
+    params.set('or', `(${dedupedOr.join(',')})`);
+    params.set('limit', String(Math.max(limit * 3, 60)));
+    params.set('offset', '0');
   }
 
-  const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, {
+  let res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, {
     method: 'GET',
   });
+  if (res && res.status === 400) {
+    // Graceful fallback if migration 005 columns aren't added yet
+    params.set('select', baseSelect);
+    res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, {
+      method: 'GET',
+    });
+  }
   if (!res || !res.ok) {
     return { tracks: [], total: 0, hasMore: false };
   }
@@ -389,11 +459,38 @@ export async function searchSupabaseSongs(
     if (!Array.isArray(rows) || rows.length === 0) {
       return { tracks: [], total: 0, hasMore: false };
     }
-    const hasMore = rows.length > limit;
-    const sliced = rows.slice(0, limit);
+
+    if (options.popular) {
+      const hasMore = rows.length > limit;
+      const sliced = rows.slice(0, limit);
+      return {
+        tracks: sliced.map(mapSupabaseSongRowToJusticeTrack),
+        total: offset + sliced.length + (hasMore ? 1 : 0),
+        hasMore,
+      };
+    }
+
+    // Re-rank candidates using YouTube-style fuzzy matcher
+    const scored = rows
+      .map((row) => ({
+        row,
+        match: computeFuzzyMatchScore(rawQuery, {
+          title: row.title,
+          songName: row.song_name,
+          artist: row.artist_name,
+          tags: row.tags,
+          searchTags: row.search_tags,
+          mood: row.mood,
+        }),
+      }))
+      .filter((entry) => entry.match.isMatch)
+      .sort((a, b) => b.match.score - a.match.score);
+
+    const sliced = scored.slice(offset, offset + limit).map((e) => e.row);
+    const hasMore = offset + limit < scored.length;
     return {
       tracks: sliced.map(mapSupabaseSongRowToJusticeTrack),
-      total: offset + sliced.length + (hasMore ? 1 : 0),
+      total: scored.length,
       hasMore,
     };
   } catch {
@@ -582,35 +679,42 @@ function collapseBatchDuplicates(records: NormalizedSongRecord[]): NormalizedSon
   return ordered.map((k) => byKey.get(k)!).filter(Boolean);
 }
 
+export interface TrackBatchSaveInput {
+  videoId: string;
+  title: string;
+  songName?: string | null;
+  artistName: string;
+  providerId?: string;
+  description?: string | null;
+  durationSec?: number | null;
+  version?: string;
+  isRemix?: boolean;
+  trackType?: 'normal' | 'remix';
+  aiVerified?: boolean;
+  tags?: string[];
+}
+
 /**
- * Batch-saves ALL returned YouTube tracks from a cache-miss API or scraper batch
- * into Supabase `public.songs`.
- * - Enabled by default whenever Supabase is configured (no default-off test flag).
- * - Deduplicates by BOTH `video_id` AND canonical normalized `(title, artist_name, version)`.
- * - Existing rows never get duplicated; only missing metadata or new tags are merged.
+ * Resolves existing canonical `video_id`s and inserts only genuinely new YouTube tracks
+ * into `public.songs`. Returns BOTH `stats` AND `canonicalByInputVideoId` so playlist
+ * junction tables (`playlist_items`) always link to the single canonical row.
  */
-export async function saveYouTubeTracksBatchToSupabase(
-  tracks: Array<{
-    videoId: string;
-    title: string;
-    artistName: string;
-    providerId?: string;
-    description?: string | null;
-    durationSec?: number | null;
-    version?: string;
-    isRemix?: boolean;
-    tags?: string[];
-  }>,
+export async function resolveAndSaveYouTubeSongsBatch(
+  tracks: TrackBatchSaveInput[],
   searchQuery?: string,
-): Promise<BatchSaveStats> {
+): Promise<{ stats: BatchSaveStats; canonicalByInputVideoId: Map<string, string> }> {
+  const canonicalByInputVideoId = new Map<string, string>();
   if (!isCacheMissSavingEnabled()) {
     return {
-      attempted: tracks.length,
-      inserted: 0,
-      updatedExisting: 0,
-      skippedDuplicate: 0,
-      skippedNonYouTube: 0,
-      skippedDisabled: true,
+      stats: {
+        attempted: tracks.length,
+        inserted: 0,
+        updatedExisting: 0,
+        skippedDuplicate: 0,
+        skippedNonYouTube: 0,
+        skippedDisabled: true,
+      },
+      canonicalByInputVideoId,
     };
   }
 
@@ -631,11 +735,14 @@ export async function saveYouTubeTracksBatchToSupabase(
       extractNormalizedSongRecord({
         videoId: t.videoId,
         title: t.title,
+        songName: t.songName,
         artistName: t.artistName,
         description: t.description,
         durationSec: t.durationSec,
         version: t.version,
         isRemix: t.isRemix,
+        trackType: t.trackType,
+        aiVerified: t.aiVerified,
         tags: t.tags,
         searchQuery,
       }),
@@ -644,16 +751,31 @@ export async function saveYouTubeTracksBatchToSupabase(
 
   if (normalized.length === 0) {
     return {
-      attempted: tracks.length,
-      inserted: 0,
-      updatedExisting: 0,
-      skippedDuplicate: 0,
-      skippedNonYouTube,
-      skippedDisabled: false,
+      stats: {
+        attempted: tracks.length,
+        inserted: 0,
+        updatedExisting: 0,
+        skippedDuplicate: 0,
+        skippedNonYouTube,
+        skippedDisabled: false,
+      },
+      canonicalByInputVideoId,
     };
   }
 
   const collapsed = collapseBatchDuplicates(normalized);
+  // Map every input video_id inside this batch to its collapsed canonical batch video_id
+  const batchCanonByKey = new Map<string, string>();
+  for (const rec of collapsed) {
+    const key = rec.canonical_key ? `song:${rec.canonical_key}` : `vid:${rec.video_id}`;
+    batchCanonByKey.set(key, rec.video_id);
+  }
+  const inputToBatchCanon = new Map<string, string>();
+  for (const rec of normalized) {
+    const key = rec.canonical_key ? `song:${rec.canonical_key}` : `vid:${rec.video_id}`;
+    inputToBatchCanon.set(rec.video_id, batchCanonByKey.get(key) || rec.video_id);
+  }
+
   let inserted = 0;
   let updatedExisting = 0;
   let skippedDuplicate = normalized.length - collapsed.length;
@@ -663,6 +785,7 @@ export async function saveYouTubeTracksBatchToSupabase(
       await fetchExistingSongsForDedup(collapsed);
 
     const toInsert: Array<Record<string, unknown>> = [];
+    const batchCanonToDbCanon = new Map<string, string>();
 
     for (const rec of collapsed) {
       const existing =
@@ -671,6 +794,7 @@ export async function saveYouTubeTracksBatchToSupabase(
 
       if (existing) {
         skippedDuplicate += 1;
+        batchCanonToDbCanon.set(rec.video_id, existing.video_id);
         const patch = buildMetadataMergePatch(existing, rec);
         if (patch) {
           const patchRes = await supabaseRestFetch(
@@ -685,17 +809,37 @@ export async function saveYouTubeTracksBatchToSupabase(
             updatedExisting += 1;
           }
         }
+        // Best-effort update of migration 005 AI tagging fields when verified
+        if (rec.ai_verified) {
+          const aiPatch: Record<string, unknown> = {
+            song_name: rec.song_name,
+            track_type: rec.track_type,
+            ai_verified: true,
+          };
+          await supabaseRestFetch(
+            `/rest/v1/songs?video_id=eq.${encodeURIComponent(existing.video_id)}`,
+            {
+              method: 'PATCH',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(aiPatch),
+            },
+          );
+        }
         continue;
       }
 
+      batchCanonToDbCanon.set(rec.video_id, rec.video_id);
       const rowPayload: Record<string, unknown> = {
         video_id: rec.video_id,
         title: rec.title,
+        song_name: rec.song_name,
         artist_name: rec.artist_name,
         description: rec.description,
         duration_sec: rec.duration_sec,
         version: rec.version,
         is_remix: rec.is_remix,
+        track_type: rec.track_type,
+        ai_verified: rec.ai_verified,
         tags: rec.tags,
         search_tags: rec.search_tags,
         status: rec.status,
@@ -706,49 +850,88 @@ export async function saveYouTubeTracksBatchToSupabase(
       toInsert.push(rowPayload);
     }
 
+    for (const [inputId, batchId] of inputToBatchCanon.entries()) {
+      canonicalByInputVideoId.set(inputId, batchCanonToDbCanon.get(batchId) || batchId);
+    }
+
     if (toInsert.length > 0) {
-      const insertRes = await supabaseRestFetch('/rest/v1/songs?on_conflict=video_id', {
+      let insertRes = await supabaseRestFetch('/rest/v1/songs?on_conflict=video_id', {
         method: 'POST',
         headers: {
           Prefer: 'resolution=ignore-duplicates,return=representation',
         },
         body: JSON.stringify(toInsert),
       });
+      if (insertRes && insertRes.status === 400) {
+        // Fallback if migration 005 columns (song_name, track_type, ai_verified) haven't been run yet
+        const stripped = toInsert.map(({ song_name, track_type, ai_verified, ...rest }) => rest);
+        insertRes = await supabaseRestFetch('/rest/v1/songs?on_conflict=video_id', {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=ignore-duplicates,return=representation',
+          },
+          body: JSON.stringify(stripped),
+        });
+      }
       if (insertRes && insertRes.ok) {
         const created = (await insertRes.json()) as SupabaseSongRow[];
         inserted = Array.isArray(created) ? created.length : toInsert.length;
       } else if (insertRes) {
         return {
-          attempted: tracks.length,
-          inserted: 0,
-          updatedExisting,
-          skippedDuplicate,
-          skippedNonYouTube,
-          skippedDisabled: false,
-          error: `supabase_insert_${insertRes.status}`,
+          stats: {
+            attempted: tracks.length,
+            inserted: 0,
+            updatedExisting,
+            skippedDuplicate,
+            skippedNonYouTube,
+            skippedDisabled: false,
+            error: `supabase_insert_${insertRes.status}`,
+          },
+          canonicalByInputVideoId,
         };
       }
     }
 
     return {
-      attempted: tracks.length,
-      inserted,
-      updatedExisting,
-      skippedDuplicate,
-      skippedNonYouTube,
-      skippedDisabled: false,
+      stats: {
+        attempted: tracks.length,
+        inserted,
+        updatedExisting,
+        skippedDuplicate,
+        skippedNonYouTube,
+        skippedDisabled: false,
+      },
+      canonicalByInputVideoId,
     };
   } catch (err) {
     return {
-      attempted: tracks.length,
-      inserted,
-      updatedExisting,
-      skippedDuplicate,
-      skippedNonYouTube,
-      skippedDisabled: false,
-      error: err instanceof Error ? err.message : 'supabase_save_failed',
+      stats: {
+        attempted: tracks.length,
+        inserted,
+        updatedExisting,
+        skippedDuplicate,
+        skippedNonYouTube,
+        skippedDisabled: false,
+        error: err instanceof Error ? err.message : 'supabase_save_failed',
+      },
+      canonicalByInputVideoId,
     };
   }
+}
+
+/**
+ * Batch-saves ALL returned YouTube tracks from a cache-miss API or scraper batch
+ * into Supabase `public.songs`.
+ * - Enabled by default whenever Supabase is configured (no default-off test flag).
+ * - Deduplicates by BOTH `video_id` AND canonical normalized `(title, artist_name, version)`.
+ * - Existing rows never get duplicated; only missing metadata or new tags are merged.
+ */
+export async function saveYouTubeTracksBatchToSupabase(
+  tracks: TrackBatchSaveInput[],
+  searchQuery?: string,
+): Promise<BatchSaveStats> {
+  const { stats } = await resolveAndSaveYouTubeSongsBatch(tracks, searchQuery);
+  return stats;
 }
 
 export type SupabaseDiagnosticStatus =

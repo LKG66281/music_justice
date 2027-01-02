@@ -6,9 +6,11 @@ import {
   searchYouTubeWithStrictWaterfall,
 } from './youtubeWaterfall.ts';
 import {
+  clearSupabaseCatalogDatabase,
   getYouTubeQuotaStatus,
   isCacheMissSavingEnabled,
   resetQuotaStateForTests,
+  saveYouTubeTracksBatchToSupabase,
 } from './supabaseCatalog.ts';
 import { detectMediaTools, downloadAudioWithYtDlp, isServerYtDlpEnabled } from './kova/ytdlp-engine.ts';
 
@@ -344,4 +346,85 @@ test('server-side yt-dlp is disabled by default on web', async () => {
     assert.equal(dl.ok, false);
     assert.equal(dl.reason, 'ytdlp_disabled_on_web');
   });
+});
+
+test('saveYouTubeTracksBatchToSupabase strictly rejects non-YouTube providers and invalid video IDs', async () => {
+  const origFetch = globalThis.fetch;
+  let insertedRows: Array<Record<string, unknown>> = [];
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('/rest/v1/songs') && (!init?.method || init.method === 'GET')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (url.includes('/rest/v1/songs') && init?.method === 'POST') {
+      insertedRows = JSON.parse(String(init.body || '[]')) as Array<Record<string, unknown>>;
+      return new Response(JSON.stringify(insertedRows), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        SUPABASE_URL: 'https://test-proj.supabase.co',
+        SUPABASE_SECRET_KEY: 'test-secret-key',
+        SUPABASE_DISABLE_CACHE_WRITES: undefined,
+      },
+      async () => {
+        const stats = await saveYouTubeTracksBatchToSupabase([
+          { videoId: 'W0DM5lcj6mw', title: 'Valid YT', artistName: 'Artist', providerId: 'youtube' },
+          { videoId: '7wtfhZwyrcc', title: 'Sneaky SC', artistName: 'Artist', providerId: 'soundcloud' },
+          { videoId: 'sc-123456', title: 'SoundCloud Track', artistName: 'Artist', providerId: 'soundcloud' },
+          { videoId: 'jio-abcdefg', title: 'JioSaavn Track', artistName: 'Artist', providerId: 'jiosaavn' },
+          { videoId: 'not-valid', title: 'Bad YT ID', artistName: 'Artist', providerId: 'youtube' },
+        ]);
+
+        assert.equal(stats.inserted, 1);
+        assert.equal(stats.skippedNonYouTube, 4);
+        assert.equal(insertedRows.length, 1);
+        assert.equal(insertedRows[0].video_id, 'W0DM5lcj6mw');
+      },
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('clearSupabaseCatalogDatabase deletes all catalog tables in FK-safe order', async () => {
+  const origFetch = globalThis.fetch;
+  const deletedTables: string[] = [];
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (init?.method === 'DELETE') {
+      const m = /\/rest\/v1\/([^?]+)/.exec(url);
+      if (m?.[1]) deletedTables.push(m[1]);
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        SUPABASE_URL: 'https://test-proj.supabase.co',
+        SUPABASE_SECRET_KEY: 'test-secret-key',
+      },
+      async () => {
+        const res = await clearSupabaseCatalogDatabase();
+        assert.equal(res.ok, true);
+        assert.deepEqual(deletedTables, [
+          'playlist_items',
+          'user_playlists',
+          'playlists',
+          'songs',
+          'youtube_quota_logs',
+          'catalog_maintenance_logs',
+        ]);
+      },
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

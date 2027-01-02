@@ -65,6 +65,7 @@ import {
   dedupeTracksBySongIdentity,
 } from './shared/songDedupe.ts';
 import {
+  clearSupabaseCatalogDatabase,
   getSupabaseCatalogAnalytics,
   getYouTubeQuotaStatus,
   isSupabaseCatalogConfigured,
@@ -1858,6 +1859,34 @@ async function createServer() {
       return;
     }
     res.json(result.data);
+  });
+
+  app.post('/api/admin/supabase/clear', async (req: Request, res: Response) => {
+    const adminCheck = await verifyAdminRequest(req);
+    if (!adminCheck.ok) {
+      res.status(adminCheck.status).json({ error: adminCheck.error });
+      return;
+    }
+    if (String(req.body?.confirm || '').trim() !== 'CLEAR') {
+      res.status(400).json({ error: 'Confirmation required. Pass { "confirm": "CLEAR" } to wipe the Supabase catalog.' });
+      return;
+    }
+
+    const result = await clearSupabaseCatalogDatabase();
+    if (!result.ok) {
+      res.status(result.status).json({
+        ok: false,
+        error: result.error || 'Unable to clear Supabase database.',
+        clearedTables: result.clearedTables,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      clearedTables: result.clearedTables,
+      clearedBy: adminCheck.username,
+      clearedAt: new Date().toISOString(),
+    });
   });
 
   app.get('/api/catalog-playlists', (_req: Request, res: Response) => {

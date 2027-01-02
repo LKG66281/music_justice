@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Trash2,
   Users,
   Volume2,
   XCircle,
@@ -25,11 +26,13 @@ import { collection, getCountFromServer, getDocs, limit, query } from 'firebase/
 import { useAuth } from '../../context/AuthContext';
 import { db, isFirebaseConfigured } from '../../lib/firebase';
 import {
+  clearSupabaseCatalog,
   fetchAnalyticsSummary,
   fetchProviderHealth,
   updateAdminYtDlpSettings,
   type AdminYtDlpControlState,
   type AnalyticsSummaryResponse,
+  type ClearSupabaseResult,
   type ProviderHealthEntry,
   type ProviderHealthReport,
 } from '../../lib/analytics';
@@ -42,6 +45,7 @@ import {
   StorageDonutGauge,
   YouTubeQuotaChart,
 } from '../admin/AnalyticsCharts';
+import { FirebaseStorageCard } from '../admin/FirebaseStorageCard';
 
 const HEALTH_GROUP_LABELS: Record<ProviderHealthEntry['group'], string> = {
   database: 'Supabase Database & Migrations',
@@ -110,6 +114,10 @@ export function AdminScreen() {
   const [probingYoutube, setProbingYoutube] = useState(false);
   const [updatingYtDlp, setUpdatingYtDlp] = useState(false);
   const [ytdlpNotice, setYtdlpNotice] = useState<string | null>(null);
+  const [confirmingSupabaseClear, setConfirmingSupabaseClear] = useState(false);
+  const [clearConfirmText, setClearConfirmText] = useState('');
+  const [clearingSupabase, setClearingSupabase] = useState(false);
+  const [clearSupabaseResult, setClearSupabaseResult] = useState<ClearSupabaseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadHealth = useCallback(
@@ -248,6 +256,26 @@ export function AdminScreen() {
       setError(err instanceof Error ? err.message : 'Catalog merge & dedupe failed.');
     } finally {
       setDeduping(false);
+    }
+  };
+
+  const handleClearSupabase = async () => {
+    if (!user || clearConfirmText.trim() !== 'CLEAR') return;
+    setClearingSupabase(true);
+    setError(null);
+    setClearSupabaseResult(null);
+    try {
+      const token = await user.getIdToken(true);
+      const res = await clearSupabaseCatalog(token);
+      setClearSupabaseResult(res);
+      setConfirmingSupabaseClear(false);
+      setClearConfirmText('');
+      await loadData(true);
+      await loadHealth({ refresh: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to clear Supabase database.');
+    } finally {
+      setClearingSupabase(false);
     }
   };
 
@@ -832,6 +860,72 @@ export function AdminScreen() {
                 rpcAvailable={Boolean(catalog?.rpcAvailable)}
                 diagnosticMessage={catalogDiagnostic?.message}
               />
+
+              <div className="border-t border-white/[0.08] pt-3">
+                {clearSupabaseResult?.ok && (
+                  <p className="mb-2 text-[11px] font-medium text-emerald-400">
+                    Supabase catalog cleared ({Object.keys(clearSupabaseResult.clearedTables).join(', ')}).
+                  </p>
+                )}
+                {!confirmingSupabaseClear ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] text-[#A1A1AA]">
+                      Only YouTube metadata (valid 11-char video IDs) is saved to <span className="font-mono text-[#F4F1F2]">songs</span>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingSupabaseClear(true);
+                        setClearConfirmText('');
+                        setClearSupabaseResult(null);
+                      }}
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-300 transition-colors hover:bg-rose-500/20"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      Clear Supabase DB
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-rose-500/35 bg-[#09090C] p-3">
+                    <p className="text-[11px] font-semibold text-rose-300">
+                      This deletes all songs, playlists, junction items, quota logs, and maintenance history from Supabase. Type <span className="font-mono text-[#F4F1F2]">CLEAR</span> to confirm.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={clearConfirmText}
+                        onChange={(e) => setClearConfirmText(e.target.value)}
+                        placeholder="Type CLEAR"
+                        aria-label="Type CLEAR to confirm wiping Supabase database"
+                        className="min-h-[34px] flex-1 rounded-lg border border-white/[0.12] bg-[#121217] px-3 font-mono text-xs text-[#F4F1F2] outline-none focus:border-rose-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleClearSupabase()}
+                        disabled={clearingSupabase || clearConfirmText.trim() !== 'CLEAR'}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
+                      >
+                        {clearingSupabase ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {clearingSupabase ? 'Clearing…' : 'Confirm Clear'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmingSupabaseClear(false);
+                          setClearConfirmText('');
+                        }}
+                        className="inline-flex min-h-[34px] items-center rounded-lg border border-white/[0.1] px-3 text-[11px] font-semibold text-[#A1A1AA] hover:text-[#F4F1F2]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* YouTube API Quota Tracker */}
@@ -885,6 +979,9 @@ export function AdminScreen() {
               </p>
             </div>
           </div>
+
+          {/* Firebase Firestore Data Usage */}
+          <FirebaseStorageCard db={db} isFirebaseConfigured={isFirebaseConfigured} />
 
           {/* Catalog Growth Graph & Playlists by Source */}
           <div className="grid gap-6 lg:grid-cols-3">

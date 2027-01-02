@@ -6,16 +6,16 @@
     "updatedBy": null
   },
   "telemetry": {
-    "cacheHits": 2,
-    "apiFetches": 2,
-    "scraperFetches": 2,
-    "apiErrors": 2,
+    "cacheHits": 3,
+    "apiFetches": 3,
+    "scraperFetches": 3,
+    "apiErrors": 3,
     "totalInserted": 0,
     "totalUpdated": 0,
-    "totalSkippedDuplicates": 2,
+    "totalSkippedDuplicates": 3,
     "saveErrors": 0,
     "lastSource": "scraper_quota_fallback",
-    "lastFetchedAt": "2027-01-02T10:57:36.273Z",
+    "lastFetchedAt": "2027-01-02T11:29:13.297Z",
     "lastQuery": "Believer",
     "lastError": "http_403",
     "lastSaveStats": {
@@ -23,9 +23,62 @@
       "inserted": 0,
       "updatedExisting": 0,
       "skippedDuplicate": 0,
+      "skippedNonYouTube": 0,
       "skippedDisabled": false
     },
     "recentLogs": [
+      {
+        "id": "myec9wep_jtey",
+        "timestamp": "2027-01-02T11:29:13.297Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "scraper_quota_fallback",
+        "returnedCount": 1,
+        "quotaReason": "http_403",
+        "savedStats": {
+          "attempted": 1,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 0,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myec9wel_8f63",
+        "timestamp": "2027-01-02T11:29:13.293Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api_error",
+        "returnedCount": 0,
+        "quotaReason": "http_403"
+      },
+      {
+        "id": "myec9weh_yv2u",
+        "timestamp": "2027-01-02T11:29:13.289Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api",
+        "returnedCount": 2,
+        "quotaReason": null,
+        "savedStats": {
+          "attempted": 2,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 1,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myec9we5_dbpf",
+        "timestamp": "2027-01-02T11:29:13.277Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "supabase_cache",
+        "returnedCount": 1,
+        "quotaReason": null
+      },
       {
         "id": "myeb58nl_y172",
         "timestamp": "2027-01-02T10:57:36.273Z",

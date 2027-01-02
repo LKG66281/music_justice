@@ -7,7 +7,7 @@ import {
   type BatchSaveStats,
 } from './supabaseCatalog.ts';
 import type { JusticeTrack } from './trackAdapter.ts';
-import { inferSongVersion } from '../shared/songDedupe.ts';
+import { inferSongVersion, isValidYouTubeVideoId } from '../shared/songDedupe.ts';
 import { recordYouTubeWaterfallEvent } from './adminControlStore.ts';
 import { getYouTubeApiKey } from './env.ts';
 
@@ -163,11 +163,17 @@ function mapVideoItemToJusticeTrack(item: YouTubeVideoApiItem): JusticeTrack | n
 
 function tracksToSaveBatch(tracks: JusticeTrack[]) {
   return tracks
-    .filter((t) => Boolean(t.youtubeVideoId || t.providerTrackId))
+    .filter((t) => {
+      const provider = (t.providerId || '').trim().toLowerCase();
+      if (provider !== 'youtube' && provider !== 'youtube_music') return false;
+      const vid = (t.youtubeVideoId || t.providerTrackId || '').trim();
+      return isValidYouTubeVideoId(vid);
+    })
     .map((t) => ({
       videoId: (t.youtubeVideoId || t.providerTrackId || '').trim(),
       title: t.title,
       artistName: t.artist,
+      providerId: 'youtube' as const,
       description: t.description || null,
       durationSec: t.durationSec > 0 ? t.durationSec : null,
       version: t.version || inferSongVersion(t.title),

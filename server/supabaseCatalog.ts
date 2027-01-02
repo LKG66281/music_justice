@@ -1,6 +1,7 @@
 import {
   extractNormalizedSongRecord,
   getSongIdentityKey,
+  isValidYouTubeVideoId,
   mergeSearchTagsText,
   mergeSongTags,
   normalizeSongIdentityPart,
@@ -40,6 +41,7 @@ export interface BatchSaveStats {
   inserted: number;
   updatedExisting: number;
   skippedDuplicate: number;
+  skippedNonYouTube?: number;
   skippedDisabled: boolean;
   error?: string;
 }
@@ -592,6 +594,7 @@ export async function saveYouTubeTracksBatchToSupabase(
     videoId: string;
     title: string;
     artistName: string;
+    providerId?: string;
     description?: string | null;
     durationSec?: number | null;
     version?: string;
@@ -606,11 +609,24 @@ export async function saveYouTubeTracksBatchToSupabase(
       inserted: 0,
       updatedExisting: 0,
       skippedDuplicate: 0,
+      skippedNonYouTube: 0,
       skippedDisabled: true,
     };
   }
 
-  const normalized = tracks
+  let skippedNonYouTube = 0;
+  const youtubeOnlyTracks = tracks.filter((t) => {
+    const provider = (t.providerId || 'youtube').trim().toLowerCase();
+    const isYouTubeProvider = provider === 'youtube' || provider === 'youtube_music';
+    const isValidId = isValidYouTubeVideoId(t.videoId);
+    if (!isYouTubeProvider || !isValidId) {
+      skippedNonYouTube += 1;
+      return false;
+    }
+    return true;
+  });
+
+  const normalized = youtubeOnlyTracks
     .map((t) =>
       extractNormalizedSongRecord({
         videoId: t.videoId,
@@ -632,6 +648,7 @@ export async function saveYouTubeTracksBatchToSupabase(
       inserted: 0,
       updatedExisting: 0,
       skippedDuplicate: 0,
+      skippedNonYouTube,
       skippedDisabled: false,
     };
   }
@@ -706,6 +723,7 @@ export async function saveYouTubeTracksBatchToSupabase(
           inserted: 0,
           updatedExisting,
           skippedDuplicate,
+          skippedNonYouTube,
           skippedDisabled: false,
           error: `supabase_insert_${insertRes.status}`,
         };
@@ -717,6 +735,7 @@ export async function saveYouTubeTracksBatchToSupabase(
       inserted,
       updatedExisting,
       skippedDuplicate,
+      skippedNonYouTube,
       skippedDisabled: false,
     };
   } catch (err) {
@@ -725,6 +744,7 @@ export async function saveYouTubeTracksBatchToSupabase(
       inserted,
       updatedExisting,
       skippedDuplicate,
+      skippedNonYouTube,
       skippedDisabled: false,
       error: err instanceof Error ? err.message : 'supabase_save_failed',
     };
@@ -1102,5 +1122,76 @@ export async function probeSupabaseHealth(): Promise<{
     songCount: diagnostic.supabaseConfigured ? catalog.counts.songs : null,
     latencyMs: Date.now() - started,
     diagnostic,
+  };
+}
+
+/**
+ * Deletes all rows from the Supabase catalog tables in safe foreign-key order
+ * and resets the in-memory YouTube quota ledger.
+ * Strictly requires service-role credentials (never exposed to browser clients).
+ */
+export async function clearSupabaseCatalogDatabase(): Promise<{
+  ok: boolean;
+  status: number;
+  clearedTables: Record<string, 'cleared' | 'skipped' | 'error'>;
+  error?: string;
+}> {
+  if (!isSupabaseCatalogConfigured()) {
+    const envSource = getSupabaseEnvSource();
+    const missingLabel =
+      envSource.missing.length > 0 ? envSource.missing.join(' / ') : 'SUPABASE_URL / SUPABASE_SECRET_KEY';
+    return {
+      ok: false,
+      status: 503,
+      clearedTables: {},
+      error: `${missingLabel} is not configured on the server.`,
+    };
+  }
+
+  const targets: Array<{ table: string; filter: string; optional?: boolean }> = [
+    { table: 'playlist_items', filter: 'playlist_id=not.is.null' },
+    { table: 'user_playlists', filter: 'user_id=not.is.null', optional: true },
+    { table: 'playlists', filter: 'id=not.is.null' },
+    { table: 'songs', filter: 'video_id=not.is.null' },
+    { table: 'youtube_quota_logs', filter: 'bucket=not.is.null', optional: true },
+    { table: 'catalog_maintenance_logs', filter: 'id=gt.0', optional: true },
+  ];
+
+  const clearedTables: Record<string, 'cleared' | 'skipped' | 'error'> = {};
+  const errors: string[] = [];
+
+  for (const target of targets) {
+    const res = await supabaseRestFetch(`/rest/v1/${target.table}?${target.filter}`, {
+      method: 'DELETE',
+      headers: { Prefer: 'return=minimal' },
+    });
+    if (!res) {
+      clearedTables[target.table] = 'error';
+      errors.push(`${target.table}: network_error`);
+      continue;
+    }
+    if (res.ok) {
+      clearedTables[target.table] = 'cleared';
+      continue;
+    }
+    if (target.optional && res.status === 404) {
+      clearedTables[target.table] = 'skipped';
+      continue;
+    }
+    clearedTables[target.table] = 'error';
+    const body = await res.text().catch(() => '');
+    errors.push(`${target.table}: HTTP ${res.status}${body ? ` (${body.slice(0, 80)})` : ''}`);
+  }
+
+  if (errors.length === 0) {
+    resetQuotaStateForTests();
+    return { ok: true, status: 200, clearedTables };
+  }
+
+  return {
+    ok: false,
+    status: 502,
+    clearedTables,
+    error: `Some tables could not be cleared: ${errors.join('; ')}`,
   };
 }

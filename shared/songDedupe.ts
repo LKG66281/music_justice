@@ -51,6 +51,10 @@ export function getProviderPriority(_providerId: string | undefined | null): num
   return 0;
 }
 
+export function isValidYouTubeVideoId(raw?: string | null): boolean {
+  return /^[a-zA-Z0-9_-]{11}$/.test((raw || '').trim());
+}
+
 export function normalizeSongIdentityPart(raw: string | undefined | null): string {
   return (raw || '')
     .normalize('NFKD')

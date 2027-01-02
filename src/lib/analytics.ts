@@ -360,3 +360,31 @@ export async function fetchProviderHealth(
   }
   return data as ProviderHealthReport;
 }
+
+export interface ClearSupabaseResult {
+  ok: boolean;
+  clearedTables: Record<string, 'cleared' | 'skipped' | 'error'>;
+  clearedBy?: string;
+  clearedAt?: string;
+  error?: string;
+}
+
+export async function clearSupabaseCatalog(idToken: string): Promise<ClearSupabaseResult> {
+  const res = await apiFetch('/api/admin/supabase/clear', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ confirm: 'CLEAR' }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(
+      (data as { error?: string })?.error || `Failed to clear Supabase database (${res.status}).`
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return data as ClearSupabaseResult;
+}

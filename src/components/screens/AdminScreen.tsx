@@ -376,6 +376,27 @@ export function AdminScreen() {
           <Loader2 className="mr-2 h-5 w-5 animate-spin text-[var(--accent-color)]" />
           Loading visual analytics…
         </div>
+      ) : !summary ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#121217] px-6 py-16 text-center">
+          <AlertTriangle className="h-9 w-9 text-[#F18A48]" aria-hidden="true" />
+          <h2 className="mt-3 text-base font-semibold text-[#F4F1F2]">
+            Analytics Could Not Load
+          </h2>
+          <p className="mt-1.5 max-w-md text-xs text-[#A1A1AA]">
+            {error || 'The server did not return analytics data. Check your admin sign-in session and try again.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void loadData(true);
+              void loadHealth({ refresh: true });
+            }}
+            className="mt-4 inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[var(--accent-color)] px-4 py-2 text-xs font-semibold text-[#09090C] transition-opacity hover:opacity-90"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Retry
+          </button>
+        </div>
       ) : (
         <>
           {/* Primary KPI Strip */}

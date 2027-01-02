@@ -1,49 +1,72 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Request } from 'express';
+import { cleanEnvValue, loadServerEnvFiles } from './env.ts';
 
 const DEFAULT_ADMIN_USERNAMES = ['admin', 'lkg'];
 
-interface FirebaseAppletConfig {
-  projectId?: string;
-  apiKey?: string;
-  firestoreDatabaseId?: string;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export interface FirebaseAppletConfig {
+  projectId: string;
+  apiKey: string;
+  firestoreDatabaseId: string;
 }
 
 let cachedConfig: FirebaseAppletConfig | null = null;
 
-function getFirebaseConfig(): FirebaseAppletConfig {
-  if (cachedConfig) return cachedConfig;
-  const fromEnv: FirebaseAppletConfig = {
-    projectId: (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim(),
-    apiKey: (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim(),
-    firestoreDatabaseId: (
-      process.env.FIREBASE_DATABASE_ID ||
-      process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
-      '(default)'
-    ).trim(),
-  };
+function resolveFirebaseConfigFile(): string | null {
+  const candidates = [
+    path.join(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
 
+export function getFirebaseServerConfig(): FirebaseAppletConfig {
+  if (cachedConfig) return cachedConfig;
+  loadServerEnvFiles();
+
+  const envProjectId =
+    cleanEnvValue(process.env.FIREBASE_PROJECT_ID) ||
+    cleanEnvValue(process.env.VITE_FIREBASE_PROJECT_ID);
+  const envApiKey =
+    cleanEnvValue(process.env.FIREBASE_API_KEY) ||
+    cleanEnvValue(process.env.VITE_FIREBASE_API_KEY);
+  const envDatabaseId =
+    cleanEnvValue(process.env.FIREBASE_DATABASE_ID) ||
+    cleanEnvValue(process.env.VITE_FIREBASE_DATABASE_ID) ||
+    cleanEnvValue(process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID);
+
+  let fileCfg: Partial<FirebaseAppletConfig> = {};
   try {
-    const filePath = path.join(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(filePath)) {
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as FirebaseAppletConfig;
-      cachedConfig = {
-        projectId: fromEnv.projectId || parsed.projectId || '',
-        apiKey: fromEnv.apiKey || parsed.apiKey || '',
-        firestoreDatabaseId: fromEnv.firestoreDatabaseId || parsed.firestoreDatabaseId || '(default)',
-      };
-      return cachedConfig;
+    const filePath = resolveFirebaseConfigFile();
+    if (filePath) {
+      fileCfg = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<FirebaseAppletConfig>;
     }
   } catch {
-    // Ignore file read errors
+    // Ignore malformed or unreadable config file
   }
-  cachedConfig = fromEnv;
+
+  // Only fall back to '(default)' AFTER checking both explicit env vars and firebase-applet-config.json
+  cachedConfig = {
+    projectId: envProjectId || cleanEnvValue(fileCfg.projectId) || '',
+    apiKey: envApiKey || cleanEnvValue(fileCfg.apiKey) || '',
+    firestoreDatabaseId:
+      envDatabaseId || cleanEnvValue(fileCfg.firestoreDatabaseId) || '(default)',
+  };
   return cachedConfig;
 }
 
+export function resetAdminAuthConfigCacheForTests(): void {
+  cachedConfig = null;
+}
+
 function getAllowedAdminUsernames(): Set<string> {
-  const raw = (process.env.ADMIN_USERNAMES || '').trim();
+  loadServerEnvFiles();
+  const raw = cleanEnvValue(process.env.ADMIN_USERNAMES);
   const list = raw
     ? raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
     : DEFAULT_ADMIN_USERNAMES;
@@ -51,7 +74,8 @@ function getAllowedAdminUsernames(): Set<string> {
 }
 
 function getAllowedAdminEmails(): Set<string> {
-  const raw = (process.env.ADMIN_EMAILS || '').trim();
+  loadServerEnvFiles();
+  const raw = cleanEnvValue(process.env.ADMIN_EMAILS);
   if (!raw) return new Set();
   return new Set(raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
 }
@@ -83,7 +107,7 @@ export async function verifyAdminRequest(
     return { ok: false, status: 401, error: 'Missing Authorization Bearer token.' };
   }
   const idToken = match[1].trim();
-  const cfg = getFirebaseConfig();
+  const cfg = getFirebaseServerConfig();
   if (!cfg.apiKey || !cfg.projectId) {
     return {
       ok: false,
@@ -108,7 +132,12 @@ export async function verifyAdminRequest(
       return { ok: false, status: 401, error: 'Invalid or expired sign-in token.' };
     }
     const lookupData = (await lookupRes.json()) as {
-      users?: Array<{ localId?: string; email?: string; displayName?: string }>;
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+      }>;
     };
     const user = lookupData.users?.[0];
     if (!user?.localId) {
@@ -126,7 +155,8 @@ export async function verifyAdminRequest(
       };
     }
 
-    const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
+    const databaseId = cfg.firestoreDatabaseId || '(default)';
+    const dbId = encodeURIComponent(databaseId);
     const projectId = encodeURIComponent(cfg.projectId);
     const uid = encodeURIComponent(user.localId);
     const docRes = await fetch(
@@ -167,10 +197,28 @@ export async function verifyAdminRequest(
       };
     }
 
+    if (docRes.status === 404) {
+      return {
+        ok: false,
+        status: 403,
+        error: `User profile not found in Firestore database "${databaseId}". Open Profile once to finish setup, then refresh Analytics.`,
+      };
+    }
+    if (docRes.status === 403) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          user.emailVerified === false
+            ? 'Please verify your email address before accessing Admin Analytics.'
+            : `Firestore denied access to your profile in database "${databaseId}" (HTTP 403).`,
+      };
+    }
+
     return {
       ok: false,
       status: 403,
-      error: 'Unable to confirm admin role from user profile.',
+      error: `Unable to confirm admin role from user profile (Firestore HTTP ${docRes.status} on database "${databaseId}").`,
     };
   } catch {
     return {

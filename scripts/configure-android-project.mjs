@@ -13355,17 +13355,17 @@ public class MainActivity extends BridgeActivity {
 `,
 );
 
-// 4g. Bump minSdkVersion to 24 in android/variables.gradle (required by youtubedl-android 0.18.1)
+// 4g. Bump minSdkVersion to 26 in android/variables.gradle (required by @capacitor/android and youtubedl-android 0.18.1)
 const variablesGradlePath = path.join(androidDir, 'variables.gradle');
 if (fs.existsSync(variablesGradlePath)) {
   let vars = fs.readFileSync(variablesGradlePath, 'utf8');
   if (/minSdkVersion\s*=\s*\d+/.test(vars)) {
     vars = vars.replace(/minSdkVersion\s*=\s*\d+/, (match) => {
       const num = Number((match.match(/\d+/) || ['0'])[0]);
-      return num < 24 ? 'minSdkVersion = 24' : match;
+      return num < 26 ? 'minSdkVersion = 26' : match;
     });
   } else {
-    vars = vars.replace(/ext\s*\{/, 'ext {\n    minSdkVersion = 24');
+    vars = vars.replace(/ext\s*\{/, 'ext {\n    minSdkVersion = 26');
   }
   fs.writeFileSync(variablesGradlePath, vars);
 }
@@ -13380,7 +13380,7 @@ if (fs.existsSync(appGradlePath)) {
   gradle = gradle.replace(/applicationId\s+"[^"]+"/, `applicationId "${targetAppId}"`);
   gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
   gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${versionName}"`);
-  gradle = gradle.replace(/minSdkVersion\s+(?:rootProject\.ext\.minSdkVersion|2[0-3]|1\d)/g, 'minSdkVersion 24');
+  gradle = gradle.replace(/minSdkVersion\s+(?:rootProject\.ext\.minSdkVersion|2[0-5]|1\d)/g, 'minSdkVersion 26');
 
   if (!gradle.includes('abiFilters')) {
     gradle = gradle.replace(

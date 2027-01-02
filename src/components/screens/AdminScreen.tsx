@@ -292,6 +292,7 @@ export function AdminScreen() {
   const quota = summary?.quota;
   const ytStatus = summary?.youtubeStatus;
   const ytdlpControl = summary?.ytdlpControl;
+  const envDiag = summary?.envDiagnostics;
 
   const ytDailyLimit = quota?.youtubeDailyLimit ?? 10000;
   const ytUsed = quota?.totalUnitsUsed ?? 0;
@@ -445,6 +446,13 @@ export function AdminScreen() {
                   {catalogDiagnostic.httpStatus ? ` (HTTP ${catalogDiagnostic.httpStatus})` : ''}
                 </p>
                 <p className="text-[#D4D4D8]">{catalogDiagnostic.message}</p>
+                {catalogDiagnostic.status === 'env_missing' && envDiag && (
+                  <p className="font-mono text-[10px] text-[#A1A1AA]">
+                    Missing: {envDiag.supabase.missingVars.join(', ') || 'SUPABASE_URL, SUPABASE_SECRET_KEY'} · .env:{' '}
+                    {envDiag.envFiles.dotEnvExists ? 'found' : 'none'} · .env.local:{' '}
+                    {envDiag.envFiles.dotEnvLocalExists ? 'found' : 'none'} · Restart/redeploy server after saving Secrets.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -504,7 +512,10 @@ export function AdminScreen() {
                     {(ytStatus?.youtubeApiStatus || 'unknown').replace(/_/g, ' ')}
                   </p>
                   <p className="mt-1 text-[10px] text-[#A1A1AA]">
-                    Key: {ytStatus?.youtubeApiConfigured ? 'Configured' : 'Missing'}
+                    Key:{' '}
+                    {ytStatus?.youtubeApiConfigured
+                      ? `Active${envDiag?.youtube.matchedVar ? ` (${envDiag.youtube.matchedVar})` : ''}`
+                      : 'Missing'}
                   </p>
                 </div>
 
@@ -546,6 +557,18 @@ export function AdminScreen() {
                   </div>
                 ))}
               </div>
+
+              {!ytStatus?.youtubeApiConfigured && envDiag && (
+                <p className="rounded-xl border border-amber-500/25 bg-[#09090C] px-3 py-2 text-[11px] text-amber-200/90">
+                  No YouTube API key detected in this running server environment. Checked:{' '}
+                  <span className="font-mono text-[10px]">{envDiag.youtube.checkedVars.join(', ')}</span>. Files on disk —{' '}
+                  <span className="font-mono text-[10px]">
+                    .env: {envDiag.envFiles.dotEnvExists ? 'yes' : 'no'}, .env.local:{' '}
+                    {envDiag.envFiles.dotEnvLocalExists ? 'yes' : 'no'}
+                  </span>
+                  . Add the key to your server&rsquo;s Secrets / Environment Variables and restart the server.
+                </p>
+              )}
 
               {ytStatus?.telemetry.lastError && (
                 <p className="rounded-xl border border-rose-500/25 bg-[#09090C] px-3 py-2 text-[11px] text-rose-300">

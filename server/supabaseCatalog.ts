@@ -7,6 +7,11 @@ import {
   type NormalizedSongRecord,
 } from '../shared/songDedupe.ts';
 import type { JusticeTrack } from './trackAdapter.ts';
+import {
+  getSupabaseEnvSource,
+  getSupabaseSecretKey,
+  getSupabaseUrl,
+} from './env.ts';
 
 export type YouTubeQuotaBucket =
   | 'search.list'
@@ -57,16 +62,10 @@ const REQUEST_TIMEOUT_MS = 5500;
 const QUOTA_HYDRATE_TTL_MS = 30_000;
 
 function getSupabaseConfig(): { url: string; secretKey: string } | null {
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const secretKey = (process.env.SUPABASE_SECRET_KEY || '').trim();
+  const url = getSupabaseUrl();
+  const secretKey = getSupabaseSecretKey();
   if (!url || !secretKey) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return { url: parsed.toString().replace(/\/+$/, ''), secretKey };
-  } catch {
-    return null;
-  }
+  return { url, secretKey };
 }
 
 export function isSupabaseCatalogConfigured(): boolean {
@@ -848,6 +847,8 @@ export async function getSupabaseCatalogAnalytics(): Promise<{
   diagnostic: SupabaseCatalogDiagnostic;
 }> {
   if (!isSupabaseCatalogConfigured()) {
+    const envSource = getSupabaseEnvSource();
+    const missingLabel = envSource.missing.length > 0 ? envSource.missing.join(' / ') : 'SUPABASE_URL / SUPABASE_SECRET_KEY';
     return {
       catalog: emptyCatalogAnalytics(false),
       diagnostic: {
@@ -856,7 +857,7 @@ export async function getSupabaseCatalogAnalytics(): Promise<{
         rpcAvailable: false,
         canonicalKeyColumnAvailable: null,
         httpStatus: null,
-        message: 'SUPABASE_URL or SUPABASE_SECRET_KEY is not configured on the server.',
+        message: `${missingLabel} is not configured on the server (also checked SUPABASE_SERVICE_ROLE_KEY and SUPABASE_SERVICE_KEY).`,
       },
     };
   }

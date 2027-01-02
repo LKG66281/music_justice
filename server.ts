@@ -1,5 +1,10 @@
-import dotenv from 'dotenv';
-dotenv.config();
+import {
+  getSafeEnvDiagnostics,
+  isGeminiApiKeyConfigured,
+  isYouTubeApiKeyConfigured,
+  loadServerEnvFiles,
+} from './server/env.ts';
+loadServerEnvFiles();
 
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
@@ -322,9 +327,7 @@ async function createServer() {
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
   ].find((p) => fs.existsSync(p));
   const firebaseConfigured = Boolean(firebaseConfigPath) || Boolean(process.env.VITE_FIREBASE_API_KEY?.trim());
-  const geminiConfigured = Boolean(
-    process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
-  );
+  const geminiConfigured = isGeminiApiKeyConfigured();
 
   const runYouTubeScraperFallback = async (query: string, page: number, limit: number) => {
     const scraped = await searchYouTubeTracksPaged(query, page, limit);
@@ -346,7 +349,7 @@ async function createServer() {
         musicProvidersConfigured: 6,
         firebaseConfigured,
         supabaseConfigured: isSupabaseCatalogConfigured(),
-        youtubeApiConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
+        youtubeApiConfigured: isYouTubeApiKeyConfigured(),
       },
     });
   });
@@ -356,7 +359,7 @@ async function createServer() {
     res.json({
       ok: true,
       supabaseConfigured: isSupabaseCatalogConfigured(),
-      youtubeApiConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
+      youtubeApiConfigured: isYouTubeApiKeyConfigured(),
       quota,
     });
   });
@@ -1708,8 +1711,9 @@ async function createServer() {
       getYouTubeQuotaStatus(),
     ]);
 
-    const youtubeApiConfigured = Boolean((process.env.YOUTUBE_API_KEY || '').trim());
+    const youtubeApiConfigured = isYouTubeApiKeyConfigured();
     const supabaseConfigured = isSupabaseCatalogConfigured();
+    const envDiagnostics = getSafeEnvDiagnostics();
     const youtubeStatus = buildYouTubeLiveStatusSummary({
       youtubeApiConfigured,
       supabaseConfigured,
@@ -1786,6 +1790,7 @@ async function createServer() {
       },
       youtubeStatus,
       ytdlpControl: getYtDlpControlSnapshot(),
+      envDiagnostics,
     });
   });
 

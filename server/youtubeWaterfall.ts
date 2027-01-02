@@ -9,6 +9,7 @@ import {
 import type { JusticeTrack } from './trackAdapter.ts';
 import { inferSongVersion } from '../shared/songDedupe.ts';
 import { recordYouTubeWaterfallEvent } from './adminControlStore.ts';
+import { getYouTubeApiKey } from './env.ts';
 
 export type YouTubeWaterfallSource =
   | 'supabase_cache'
@@ -388,7 +389,7 @@ export async function searchYouTubeWithStrictWaterfall(params: {
   }
 
   // Tier 2: YouTube Data API v3 (Cache Miss)
-  const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+  const apiKey = getYouTubeApiKey();
   if (!apiKey) {
     if (process.env.ALLOW_YOUTUBE_SCRAPER_FALLBACK === '1') {
       const scraped = await params.scraperFallback(query, page, limit);
@@ -549,7 +550,7 @@ export async function fetchYouTubePopularWithWaterfall(params: {
   }
 
   // Tier 2: Metered YouTube Data API v3 `videos.list`
-  const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+  const apiKey = getYouTubeApiKey();
   if (!apiKey) {
     if (process.env.ALLOW_YOUTUBE_SCRAPER_FALLBACK === '1') {
       const scraped = await params.scraperFallback('trending music hits official', 1, limit);
@@ -715,7 +716,7 @@ export async function probeYouTubeApiLive(): Promise<{
   latencyMs: number;
   message: string;
 }> {
-  const apiKey = (process.env.YOUTUBE_API_KEY || '').trim();
+  const apiKey = getYouTubeApiKey();
   if (!apiKey) {
     return {
       ok: false,

@@ -170,6 +170,35 @@ export interface AnalyticsSummaryResponse {
   quota?: AnalyticsQuotaSnapshot | null;
   youtubeStatus?: YouTubeLiveStatusResponse | null;
   ytdlpControl?: AdminYtDlpControlState | null;
+  envDiagnostics?: SafeEnvDiagnostics | null;
+}
+
+export interface SafeEnvDiagnostics {
+  envFiles: {
+    dotEnvExists: boolean;
+    dotEnvLocalExists: boolean;
+  };
+  youtube: {
+    configured: boolean;
+    matchedVar: string | null;
+    checkedVars: string[];
+  };
+  supabase: {
+    configured: boolean;
+    urlVar: string | null;
+    keyVar: string | null;
+    missingVars: string[];
+    checkedUrlVars: string[];
+    checkedKeyVars: string[];
+  };
+  gemini: {
+    configured: boolean;
+    matchedVar: string | null;
+    checkedVars: string[];
+  };
+  jamendo: {
+    configured: boolean;
+  };
 }
 
 export interface SupabaseCatalogDiagnostic {

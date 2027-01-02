@@ -7,12 +7,19 @@ import {
 } from './kova/music-backend.ts';
 import {
   getYouTubeQuotaStatus,
+  isSupabaseCatalogConfigured,
   probeSupabaseHealth,
 } from './supabaseCatalog.ts';
 import {
   buildYouTubeLiveStatusSummary,
 } from './adminControlStore.ts';
 import { probeYouTubeApiLive } from './youtubeWaterfall.ts';
+import {
+  getJamendoClientId,
+  getSupabaseUrl,
+  getYouTubeApiKeySource,
+  isYouTubeApiKeyConfigured,
+} from './env.ts';
 
 export type ProviderHealthState = 'healthy' | 'degraded' | 'down' | 'unconfigured';
 
@@ -180,8 +187,9 @@ export async function runThirdPartyHealthCheck(options: {
         name: 'Supabase Database (songs)',
         group: 'database',
         targetHost: (() => {
+          const supaUrl = getSupabaseUrl();
           try {
-            return process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).hostname : 'not set';
+            return supaUrl ? new URL(supaUrl).hostname : 'not set';
           } catch {
             return 'invalid url';
           }
@@ -231,11 +239,12 @@ export async function runThirdPartyHealthCheck(options: {
   });
 
   const youtubeProbePromise = (async (): Promise<ProviderHealthEntry[]> => {
-    const apiKeyConfigured = Boolean((process.env.YOUTUBE_API_KEY || '').trim());
+    const apiKeyConfigured = isYouTubeApiKeyConfigured();
+    const apiKeyVarName = getYouTubeApiKeySource();
     const quota = await getYouTubeQuotaStatus();
     const live = buildYouTubeLiveStatusSummary({
       youtubeApiConfigured: apiKeyConfigured,
-      supabaseConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY),
+      supabaseConfigured: isSupabaseCatalogConfigured(),
       isTotalExhausted: quota.isTotalExhausted,
       isSearchExhausted: quota.isSearchExhausted,
       exhaustedReason: quota.exhaustedReason,
@@ -302,12 +311,12 @@ export async function runThirdPartyHealthCheck(options: {
         latencyMs: 0,
         httpStatus: null,
         message: !apiKeyConfigured
-          ? 'YOUTUBE_API_KEY not configured'
+          ? 'YOUTUBE_API_KEY not configured (checked YOUTUBE_DATA_API_KEY, YT_API_KEY)'
           : quota.isTotalExhausted || quota.isSearchExhausted
             ? `Quota cap reached (${quota.exhaustedReason || `${quota.totalUnits}/${quota.dailyCap} u`})`
             : live.youtubeApiStatus === 'error'
               ? `Last error: ${live.telemetry.lastError || 'API error'}`
-              : `Configured · ${quota.totalUnits}/${quota.dailyCap} u used today (click Test YT API to run 1u live probe)`,
+              : `Configured via ${apiKeyVarName || 'env'} · ${quota.totalUnits}/${quota.dailyCap} u used today (click Test YT API to run 1u live probe)`,
         checkedAt: nowIso,
       },
       {
@@ -475,13 +484,13 @@ export async function runThirdPartyHealthCheck(options: {
         };
       },
     }),
-    (process.env.JAMENDO_CLIENT_ID || '').trim()
+    getJamendoClientId()
       ? probeHttpEndpoint({
           id: 'jamendo',
           name: 'Jamendo Open API',
           group: 'primary_music',
           url: `https://api.jamendo.com/v3.0/tracks/?client_id=${encodeURIComponent(
-            process.env.JAMENDO_CLIENT_ID!.trim(),
+            getJamendoClientId(),
           )}&format=json&limit=1`,
           validateJson: (data) => {
             const d = data as { results?: unknown[] } | null;

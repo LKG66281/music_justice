@@ -11,6 +11,7 @@ export function StorageDonutGauge({
   usedBytes,
   limitBytes,
   tableSizes,
+  totalRows,
   rpcAvailable,
   diagnosticMessage,
 }: {
@@ -23,17 +24,11 @@ export function StorageDonutGauge({
     user_playlists: number;
     youtube_quota_logs: number;
   };
+  totalRows?: number;
   rpcAvailable: boolean;
   diagnosticMessage?: string | null;
 }) {
   const safeLimit = Math.max(1, limitBytes || 524288000);
-  const ratio = Math.max(0, Math.min(1, usedBytes / safeLimit));
-  const pct = (ratio * 100).toFixed(ratio < 0.01 && usedBytes > 0 ? 2 : 1);
-  const remainingBytes = Math.max(0, safeLimit - usedBytes);
-  const radius = 52;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - ratio);
-
   const tables = [
     { label: 'songs', bytes: tableSizes.songs, color: '#e85d3f' },
     { label: 'playlist_items', bytes: tableSizes.playlist_items, color: '#10b981' },
@@ -41,6 +36,21 @@ export function StorageDonutGauge({
     { label: 'user_playlists', bytes: tableSizes.user_playlists, color: '#f59e0b' },
     { label: 'youtube_quota_logs', bytes: tableSizes.youtube_quota_logs, color: '#a1a1aa' },
   ];
+  const catalogTableBytes = tables.reduce((sum, t) => sum + Math.max(0, t.bytes || 0), 0);
+  const systemOverheadBytes = Math.max(0, usedBytes - catalogTableBytes);
+  const isCatalogEmpty = typeof totalRows === 'number' && totalRows === 0;
+
+  // Show actual catalog fill % in the donut (never falsely blaming empty rows on Supabase system schemas)
+  const displayBytes = isCatalogEmpty ? 0 : catalogTableBytes;
+  const ratio = Math.max(0, Math.min(1, displayBytes / safeLimit));
+  const pct =
+    displayBytes <= 0 ? '0.0' : (ratio * 100).toFixed(ratio < 0.01 ? 2 : 1);
+  const totalRatio = Math.max(0, Math.min(1, usedBytes / safeLimit));
+  const totalPct = (totalRatio * 100).toFixed(totalRatio < 0.01 && usedBytes > 0 ? 2 : 1);
+  const remainingBytes = Math.max(0, safeLimit - usedBytes);
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - ratio);
   const maxTableBytes = Math.max(1, ...tables.map((t) => t.bytes));
 
   return (
@@ -70,27 +80,39 @@ export function StorageDonutGauge({
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
             <span className="font-mono text-xl font-bold text-[#F4F1F2] tabular-nums">{pct}%</span>
-            <span className="text-[10px] text-[#A1A1AA]">of 500 MB</span>
+            <span className="text-[10px] text-[#A1A1AA]">
+              {isCatalogEmpty ? 'catalog empty' : 'your data'}
+            </span>
           </div>
         </div>
 
         <div className="grid flex-1 gap-2 sm:grid-cols-2">
           <div className="rounded-xl border border-white/[0.06] bg-[#09090C] p-3">
-            <p className="text-[11px] text-[#A1A1AA]">Used (Postgres)</p>
+            <p className="text-[11px] text-[#A1A1AA]">Your Catalog Tables</p>
             <p className="mt-0.5 font-mono text-lg font-bold text-[#F4F1F2] tabular-nums">
-              {rpcAvailable ? formatBytesToMb(usedBytes) : '—'}
+              {rpcAvailable ? (isCatalogEmpty ? '0.00 MB' : formatBytesToMb(catalogTableBytes)) : '—'}
             </p>
+            {rpcAvailable && isCatalogEmpty && catalogTableBytes > 0 && (
+              <p className="text-[9px] text-[#71717A]">
+                0 rows ({formatBytesToMb(catalogTableBytes)} empty index pages)
+              </p>
+            )}
           </div>
           <div className="rounded-xl border border-white/[0.06] bg-[#09090C] p-3">
-            <p className="text-[11px] text-[#A1A1AA]">Remaining (Free Tier)</p>
-            <p className="mt-0.5 font-mono text-lg font-bold text-emerald-400 tabular-nums">
-              {rpcAvailable ? formatBytesToMb(remainingBytes) : '—'}
+            <p className="text-[11px] text-[#A1A1AA]">Total Postgres Disk</p>
+            <p className="mt-0.5 font-mono text-lg font-bold text-[#38bdf8] tabular-nums">
+              {rpcAvailable ? `${formatBytesToMb(usedBytes)}` : '—'}
             </p>
+            {rpcAvailable && (
+              <p className="text-[9px] text-[#71717A]">
+                {totalPct}% · incl. {formatBytesToMb(systemOverheadBytes)} Supabase system
+              </p>
+            )}
           </div>
           <div className="rounded-xl border border-white/[0.06] bg-[#09090C] px-3 py-2 sm:col-span-2">
             <p className="text-[11px] text-[#A1A1AA]">
               {rpcAvailable
-                ? diagnosticMessage || 'Measured live via pg_database_size(current_database())'
+                ? `Remaining free tier: ${formatBytesToMb(remainingBytes)} · Supabase always reserves ~10–13 MB (~2–2.5%) for Postgres & built-in schemas (pg_trgm, auth, storage), so total disk never reaches 0%.`
                 : diagnosticMessage || 'Supabase storage RPC unavailable.'}
             </p>
           </div>

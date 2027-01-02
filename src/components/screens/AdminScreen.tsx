@@ -857,6 +857,14 @@ export function AdminScreen() {
                     youtube_quota_logs: 0,
                   }
                 }
+                totalRows={
+                  catalog
+                    ? catalog.counts.songs +
+                      catalog.counts.playlists +
+                      catalog.counts.playlist_items +
+                      catalog.counts.user_playlists
+                    : undefined
+                }
                 rpcAvailable={Boolean(catalog?.rpcAvailable)}
                 diagnosticMessage={catalogDiagnostic?.message}
               />

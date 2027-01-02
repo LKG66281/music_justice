@@ -1365,7 +1365,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           broad: '1',
         });
         apiFetch(`/api/full-audio?${params.toString()}`)
-          .then((r) => r.json())
+          .then((r) =>
+            r.ok && (r.headers.get('content-type') || '').includes('application/json')
+              ? r.json()
+              : null,
+          )
           .then((data: {
             ok?: boolean;
             proxiedAudioUrl?: string | null;

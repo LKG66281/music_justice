@@ -1,5 +1,5 @@
 import type { Track } from '../types/music';
-import { apiFetch } from './apiOrigin';
+import { apiFetch, parseApiJson } from './apiOrigin';
 
 export type CatalogPlaylistSyncMode = 'mirror' | 'append_only';
 export type CatalogPlaylistSourceType = 'youtube' | 'manual' | 'ai';
@@ -71,9 +71,9 @@ export interface ResolvePlaylistResponse {
 }
 
 async function parseJsonOrThrow<T>(res: Response, fallbackMsg: string): Promise<T> {
-  const data = await res.json().catch(() => ({}));
+  const data = await parseApiJson<T & { error?: string }>(res, fallbackMsg);
   if (!res.ok) {
-    throw new Error((data as { error?: string })?.error || `${fallbackMsg} (${res.status})`);
+    throw new Error(data?.error || `${fallbackMsg} (${res.status})`);
   }
   return data as T;
 }
@@ -82,7 +82,7 @@ export async function fetchCatalogQuota(): Promise<QuotaSummary | null> {
   try {
     const res = await apiFetch('/api/playlists/quota');
     if (!res.ok) return null;
-    return (await res.json()) as QuotaSummary;
+    return await parseApiJson<QuotaSummary>(res, 'Unable to load quota');
   } catch {
     return null;
   }
@@ -258,7 +258,7 @@ export async function resolveCatalogPlaylist(input: {
       body: JSON.stringify(input),
     });
     if (!res.ok) return null;
-    return (await res.json()) as ResolvePlaylistResponse;
+    return await parseApiJson<ResolvePlaylistResponse>(res, 'Unable to resolve playlist');
   } catch {
     return null;
   }

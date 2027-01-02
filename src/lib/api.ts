@@ -1,5 +1,5 @@
 import type { Album, Artist, ProviderStatusInfo, Track } from '../types/music';
-import { apiFetch } from './apiOrigin';
+import { apiFetch, parseApiJson } from './apiOrigin';
 import {
   cacheYouTubePopular,
   cacheYouTubeSearch,
@@ -73,13 +73,13 @@ export interface AssistantResponse {
 export async function fetchHealth(): Promise<HealthResponse> {
   const res = await apiFetch('/api/health');
   if (!res.ok) throw new Error(`Health check failed (${res.status}).`);
-  return res.json();
+  return parseApiJson<HealthResponse>(res, 'Health check failed');
 }
 
 export async function fetchProvidersStatus(): Promise<ProvidersStatusResponse> {
   const res = await apiFetch('/api/providers/status');
   if (!res.ok) throw new Error(`Unable to fetch provider status (${res.status}).`);
-  return res.json();
+  return parseApiJson<ProvidersStatusResponse>(res, 'Unable to fetch provider status');
 }
 
 export async function fetchTrendingTracks(options: {
@@ -97,7 +97,7 @@ export async function fetchTrendingTracks(options: {
     params.set('genre', options.genre);
   }
   const res = await apiFetch(`/api/catalogue/trending?${params.toString()}`);
-  const data = (await res.json()) as CatalogueSearchResponse<Track>;
+  const data = await parseApiJson<CatalogueSearchResponse<Track>>(res, 'Unable to fetch trending tracks');
   if (!res.ok) {
     throw new Error(data.error || `Unable to fetch trending tracks (${res.status}).`);
   }
@@ -119,7 +119,7 @@ export async function fetchJamendoPopular(options: {
     params.set('tag', options.tag);
   }
   const res = await apiFetch(`/api/catalogue/jamendo/popular?${params.toString()}`);
-  const data = (await res.json()) as CatalogueSearchResponse<Track>;
+  const data = await parseApiJson<CatalogueSearchResponse<Track>>(res, 'Unable to fetch Jamendo tracks');
   if (!res.ok) {
     throw new Error(data.error || `Unable to fetch Jamendo tracks (${res.status}).`);
   }
@@ -139,7 +139,7 @@ export async function fetchYouTubePopular(limit = 10): Promise<CatalogueSearchRe
   }
 
   const res = await apiFetch(`/api/catalogue/youtube/popular?limit=${encodeURIComponent(String(limit))}`);
-  const data = (await res.json()) as CatalogueSearchResponse<Track>;
+  const data = await parseApiJson<CatalogueSearchResponse<Track>>(res, 'Unable to fetch YouTube Music tracks');
   if (!res.ok) {
     throw new Error(data.error || `Unable to fetch YouTube Music tracks (${res.status}).`);
   }
@@ -162,7 +162,7 @@ export async function fetchRadioStations(options: {
     params.set('tag', options.tag);
   }
   const res = await apiFetch(`/api/catalogue/radio?${params.toString()}`);
-  const data = (await res.json()) as CatalogueSearchResponse<Track>;
+  const data = await parseApiJson<CatalogueSearchResponse<Track>>(res, 'Unable to load live radio stations');
   if (!res.ok) {
     throw new Error(data.error || `Unable to load live radio stations (${res.status}).`);
   }
@@ -220,7 +220,7 @@ export async function searchCatalogue<T = Track>(
     throw err;
   }
 
-  const data = (await res.json()) as CatalogueSearchResponse<T>;
+  const data = await parseApiJson<CatalogueSearchResponse<T>>(res, 'Search failed');
 
   if (Array.isArray(data.debugLogs)) {
     for (const line of data.debugLogs) {
@@ -247,7 +247,7 @@ export async function fetchPlaylistTracks(providerId: string, playlistId: string
     `/api/catalogue/playlist/${encodeURIComponent(providerId)}/${encodeURIComponent(playlistId)}`
   );
   if (!res.ok) return [];
-  const data = (await res.json()) as { items?: Track[] };
+  const data = await parseApiJson<{ items?: Track[] }>(res, 'Unable to load playlist tracks');
   return data.items ?? [];
 }
 
@@ -259,7 +259,7 @@ export async function fetchTrackById(providerId: string, trackId: string): Promi
 
   const res = await apiFetch(`/api/catalogue/track/${encodeURIComponent(providerId)}/${encodeURIComponent(trackId)}`);
   if (!res.ok) return null;
-  const track = (await res.json()) as Track;
+  const track = await parseApiJson<Track>(res, 'Unable to load track');
   if (track?.providerId === 'youtube') {
     cacheYouTubeTracks([track]);
   }
@@ -284,7 +284,10 @@ export async function sendAssistantMessage(payload: {
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
-    const data = await res.json();
+    const data = await parseApiJson<AssistantResponse & { error?: string; debugLogs?: string[] }>(
+      res,
+      'Assistant request failed'
+    );
     if (!res.ok) {
       throw new Error(data?.error || `Assistant request failed (${res.status}).`);
     }
@@ -346,7 +349,13 @@ export async function pickBestTrackWithAI(payload: {
     if (!res.ok) {
       return { chosenIndex: 0, reason: 'Closest match.', needsClarification: false };
     }
-    return await res.json();
+    return await parseApiJson<{
+      chosenIndex: number;
+      reason: string;
+      needsClarification?: boolean;
+      clarificationQuestion?: string;
+      options?: Array<{ index: number; label: string }>;
+    }>(res, 'Track selection failed');
   } catch {
     return { chosenIndex: 0, reason: 'Closest match.', needsClarification: false };
   } finally {

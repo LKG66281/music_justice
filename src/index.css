@@ -570,7 +570,15 @@ input[type="range"].sona-slider-overlay::-moz-range-track {
   }
 }
 
-/* Subtle bottom safe-area helper for Android/iOS */
+/* Subtle bottom & top safe-area helpers for Android/iOS */
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+html[data-native-android="true"] .pt-safe-header {
+  padding-top: max(env(safe-area-inset-top, 0px), 36px);
 }

@@ -37,7 +37,9 @@ export function AppDownloadBanner() {
   useEffect(() => {
     if (!platform.isBrowser) return;
     apiFetch('/api/client-config')
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) =>
+        r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null,
+      )
       .then((cfg: { downloads?: Record<string, string | null> } | null) => {
         if (!cfg?.downloads) return;
         const envLinks = getEnvDownloadLinks();

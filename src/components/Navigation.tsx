@@ -279,74 +279,75 @@ export function MobileTopHeader() {
   const { isAnalyticsAdmin } = useAuth();
 
   return (
-    <header className="sticky top-0 z-30 flex h-13 items-center justify-between gap-2 border-b-2 border-[#2C2C36] bg-[#0F0F12]/95 px-3 backdrop-blur-sm md:hidden">
-      <button
-        type="button"
-        onClick={() => setActiveScreen('home')}
-        className="flex h-11 shrink-0 items-center whitespace-nowrap"
-      >
-        <JusticeLogo
-          markClassName="h-6 w-6 shrink-0"
-          wordmarkClassName="font-pixel text-sm font-bold tracking-[0.12em] text-[#E6E6EE]"
-        />
-      </button>
+    <header className="sticky top-0 z-30 border-b-2 border-[#2C2C36] bg-[#0F0F12]/95 pt-safe-header backdrop-blur-sm md:hidden">
+      <div className="flex h-13 items-center justify-between gap-2 px-3">
+        <button
+          type="button"
+          onClick={() => setActiveScreen('home')}
+          className="flex h-11 shrink-0 items-center whitespace-nowrap"
+        >
+          <JusticeLogo
+            markClassName="h-6 w-6 shrink-0"
+            wordmarkClassName="font-pixel text-sm font-bold tracking-[0.12em] text-[#E6E6EE]"
+          />
+        </button>
 
-      <div className="flex min-w-0 items-center gap-0.5">
-        <RobotModeToggle compact />
-        <PWAInstallButton compact />
-        {isAnalyticsAdmin && (
+        <div className="flex min-w-0 items-center gap-0.5">
+          <RobotModeToggle compact />
+          {isAnalyticsAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveScreen('admin')}
+              aria-label="Admin Analytics"
+              aria-current={activeScreen === 'admin' ? 'page' : undefined}
+              className={`relative flex h-10 w-9 items-center justify-center transition-colors ${
+                activeScreen === 'admin' ? 'text-[#FF2A3B]' : 'text-[#7E7E90] hover:text-[#E6E6EE]'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              {activeScreen === 'admin' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-1 left-1/2 h-[2px] w-4 -translate-x-1/2 bg-[#FF2A3B]"
+                />
+              )}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setActiveScreen('admin')}
-            aria-label="Admin Analytics"
-            aria-current={activeScreen === 'admin' ? 'page' : undefined}
+            onClick={() => setActiveScreen('about')}
+            aria-label="About Justice"
+            aria-current={activeScreen === 'about' ? 'page' : undefined}
             className={`relative flex h-10 w-9 items-center justify-center transition-colors ${
-              activeScreen === 'admin' ? 'text-[#FF2A3B]' : 'text-[#7E7E90] hover:text-[#E6E6EE]'
+              activeScreen === 'about' ? 'text-[#FF2A3B]' : 'text-[#7E7E90] hover:text-[#E6E6EE]'
             }`}
           >
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            {activeScreen === 'admin' && (
+            <Info className="h-4 w-4" aria-hidden="true" />
+            {activeScreen === 'about' && (
               <span
                 aria-hidden="true"
                 className="absolute bottom-1 left-1/2 h-[2px] w-4 -translate-x-1/2 bg-[#FF2A3B]"
               />
             )}
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setActiveScreen('about')}
-          aria-label="About Justice"
-          aria-current={activeScreen === 'about' ? 'page' : undefined}
-          className={`relative flex h-10 w-9 items-center justify-center transition-colors ${
-            activeScreen === 'about' ? 'text-[#FF2A3B]' : 'text-[#7E7E90] hover:text-[#E6E6EE]'
-          }`}
-        >
-          <Info className="h-4 w-4" aria-hidden="true" />
-          {activeScreen === 'about' && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-1 left-1/2 h-[2px] w-4 -translate-x-1/2 bg-[#FF2A3B]"
-            />
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveScreen('profile')}
-          aria-label="Profile"
-          aria-current={activeScreen === 'profile' ? 'page' : undefined}
-          className={`relative flex h-10 w-9 items-center justify-center transition-colors ${
-            activeScreen === 'profile' ? 'text-[#FF2A3B]' : 'text-[#7E7E90] hover:text-[#E6E6EE]'
-          }`}
-        >
-          <User className="h-4 w-4" aria-hidden="true" />
-          {activeScreen === 'profile' && (
-            <span
-              aria-hidden="true"
-              className="absolute bottom-1 left-1/2 h-[2px] w-4 -translate-x-1/2 bg-[#FF2A3B]"
-            />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveScreen('profile')}
+            aria-label="Profile"
+            aria-current={activeScreen === 'profile' ? 'page' : undefined}
+            className={`relative flex h-10 w-9 items-center justify-center transition-colors ${
+              activeScreen === 'profile' ? 'text-[#FF2A3B]' : 'text-[#7E7E90] hover:text-[#E6E6EE]'
+            }`}
+          >
+            <User className="h-4 w-4" aria-hidden="true" />
+            {activeScreen === 'profile' && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1 left-1/2 h-[2px] w-4 -translate-x-1/2 bg-[#FF2A3B]"
+              />
+            )}
+          </button>
+        </div>
       </div>
     </header>
   );

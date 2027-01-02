@@ -165,7 +165,11 @@ export function ProfileScreen() {
     const timer = window.setTimeout(() => {
       if (!isFirebaseConfigured) {
         apiFetch(`/api/social/usernames/check?username=${encodeURIComponent(trimmed)}&uid=${encodeURIComponent(user.uid)}`)
-          .then((r) => r.json())
+          .then((r) =>
+            r.ok && (r.headers.get('content-type') || '').includes('application/json')
+              ? r.json()
+              : { status: 'idle' as const },
+          )
           .then((res: { status?: 'available' | 'taken' | 'invalid' }) => {
             if (!cancelled) setUsernameStatus(res.status || 'idle');
           })

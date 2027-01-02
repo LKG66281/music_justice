@@ -152,6 +152,47 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   return interceptVersionGateResponse(response);
 }
 
+/**
+ * Safely parses a JSON API response. If the server (or local APK WebView SPA fallback)
+ * returns HTML (`<!doctype html>...`) instead of JSON, throws a clear, human-readable error
+ * instead of `Unexpected token '<', "<!doctype "... is not valid JSON`.
+ */
+export async function parseApiJson<T = unknown>(
+  response: Response,
+  fallbackMessage = 'Invalid server response',
+): Promise<T> {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const rawText = await response.text();
+  const trimmed = rawText.trimStart();
+  const looksHtml =
+    contentType.includes('text/html') ||
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<!DOCTYPE') ||
+    trimmed.startsWith('<html');
+
+  if (looksHtml) {
+    const missingBase = isCapacitorNativeOrigin() && !getApiBaseUrl();
+    if (missingBase) {
+      throw new Error(
+        'No backend server URL is configured in this APK build. Rebuild with VITE_API_BASE_URL set to your live server URL.',
+      );
+    }
+    throw new Error(
+      `${fallbackMessage}: server returned HTML instead of JSON (HTTP ${response.status}). Check your API server URL.`,
+    );
+  }
+
+  if (!trimmed) {
+    return {} as T;
+  }
+
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    throw new Error(`${fallbackMessage} (HTTP ${response.status}).`);
+  }
+}
+
 let fetchBridgeInstalled = false;
 
 /**

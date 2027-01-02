@@ -524,18 +524,19 @@ async function fetchExistingSongsForDedup(
     }
   };
 
-  // 1. Lookup existing rows by video_id
+  // 1. Lookup existing rows by video_id (chunked across ALL tracks, no 60-item cap)
   const videoIds = Array.from(
     new Set(records.map((r) => sanitizePostgrestInValue(r.video_id)).filter(Boolean)),
-  ).slice(0, 60);
+  );
 
-  if (videoIds.length > 0) {
+  for (let i = 0; i < videoIds.length; i += 60) {
+    const chunk = videoIds.slice(i, i + 60);
     const params = new URLSearchParams();
     params.set(
       'select',
       'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,canonical_key,status',
     );
-    params.set('video_id', `in.(${videoIds.join(',')})`);
+    params.set('video_id', `in.(${chunk.join(',')})`);
     let res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
     if (res && res.status === 400) {
       // Fallback if migration 004 (canonical_key column) has not been applied yet
@@ -552,7 +553,7 @@ async function fetchExistingSongsForDedup(
     }
   }
 
-  // 2. Lookup existing rows by canonical_key (or fallback normalized title match)
+  // 2. Lookup existing rows by canonical_key (chunked across ALL tracks)
   const canonicalKeys = Array.from(
     new Set(
       records
@@ -561,21 +562,25 @@ async function fetchExistingSongsForDedup(
         .map(sanitizePostgrestInValue)
         .filter(Boolean),
     ),
-  ).slice(0, 60);
+  );
 
   if (supportsCanonicalKeyColumn && canonicalKeys.length > 0) {
-    const params = new URLSearchParams();
-    params.set(
-      'select',
-      'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,canonical_key,status',
-    );
-    params.set('canonical_key', `in.(${canonicalKeys.map((k) => `"${k}"`).join(',')})`);
-    const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
-    if (res && res.ok) {
-      const rows = (await res.json()) as SupabaseSongRow[];
-      if (Array.isArray(rows)) rows.forEach(indexRow);
-    } else if (res && res.status === 400) {
-      supportsCanonicalKeyColumn = false;
+    for (let i = 0; i < canonicalKeys.length; i += 50) {
+      const chunk = canonicalKeys.slice(i, i + 50);
+      const params = new URLSearchParams();
+      params.set(
+        'select',
+        'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,canonical_key,status',
+      );
+      params.set('canonical_key', `in.(${chunk.map((k) => `"${k}"`).join(',')})`);
+      const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
+      if (res && res.ok) {
+        const rows = (await res.json()) as SupabaseSongRow[];
+        if (Array.isArray(rows)) rows.forEach(indexRow);
+      } else if (res && res.status === 400) {
+        supportsCanonicalKeyColumn = false;
+        break;
+      }
     }
   }
 
@@ -586,14 +591,15 @@ async function fetchExistingSongsForDedup(
           .map((r) => sanitizePostgrestLikeTerm(normalizeSongIdentityPart(r.title)))
           .filter((t) => t.length >= 2),
       ),
-    ).slice(0, 20);
-    if (titleTerms.length > 0) {
+    );
+    for (let i = 0; i < titleTerms.length; i += 20) {
+      const chunk = titleTerms.slice(i, i + 20);
       const params = new URLSearchParams();
       params.set(
         'select',
         'video_id,title,artist_name,tags,search_tags,duration_sec,description,version,is_remix,status',
       );
-      params.set('or', `(${titleTerms.map((t) => `title.ilike.*${t}*`).join(',')})`);
+      params.set('or', `(${chunk.map((t) => `title.ilike.*${t}*`).join(',')})`);
       params.set('limit', '100');
       const res = await supabaseRestFetch(`/rest/v1/songs?${params.toString()}`, { method: 'GET' });
       if (res && res.ok) {
@@ -785,6 +791,7 @@ export async function resolveAndSaveYouTubeSongsBatch(
       await fetchExistingSongsForDedup(collapsed);
 
     const toInsert: Array<Record<string, unknown>> = [];
+    const patchTasks: Array<{ videoId: string; body: Record<string, unknown> }> = [];
     const batchCanonToDbCanon = new Map<string, string>();
 
     for (const rec of collapsed) {
@@ -795,35 +802,14 @@ export async function resolveAndSaveYouTubeSongsBatch(
       if (existing) {
         skippedDuplicate += 1;
         batchCanonToDbCanon.set(rec.video_id, existing.video_id);
-        const patch = buildMetadataMergePatch(existing, rec);
-        if (patch) {
-          const patchRes = await supabaseRestFetch(
-            `/rest/v1/songs?video_id=eq.${encodeURIComponent(existing.video_id)}`,
-            {
-              method: 'PATCH',
-              headers: { Prefer: 'return=minimal' },
-              body: JSON.stringify(patch),
-            },
-          );
-          if (patchRes && patchRes.ok) {
-            updatedExisting += 1;
-          }
-        }
-        // Best-effort update of migration 005 AI tagging fields when verified
+        const patch = buildMetadataMergePatch(existing, rec) || {};
         if (rec.ai_verified) {
-          const aiPatch: Record<string, unknown> = {
-            song_name: rec.song_name,
-            track_type: rec.track_type,
-            ai_verified: true,
-          };
-          await supabaseRestFetch(
-            `/rest/v1/songs?video_id=eq.${encodeURIComponent(existing.video_id)}`,
-            {
-              method: 'PATCH',
-              headers: { Prefer: 'return=minimal' },
-              body: JSON.stringify(aiPatch),
-            },
-          );
+          patch.song_name = rec.song_name;
+          patch.track_type = rec.track_type;
+          patch.ai_verified = true;
+        }
+        if (Object.keys(patch).length > 0) {
+          patchTasks.push({ videoId: existing.video_id, body: patch });
         }
         continue;
       }
@@ -848,6 +834,38 @@ export async function resolveAndSaveYouTubeSongsBatch(
         rowPayload.canonical_key = rec.canonical_key;
       }
       toInsert.push(rowPayload);
+    }
+
+    // Apply existing-row metadata merges in bounded parallel batches (single PATCH per row)
+    for (let i = 0; i < patchTasks.length; i += 8) {
+      const slice = patchTasks.slice(i, i + 8);
+      const results = await Promise.all(
+        slice.map(async ({ videoId, body }) => {
+          let patchRes = await supabaseRestFetch(
+            `/rest/v1/songs?video_id=eq.${encodeURIComponent(videoId)}`,
+            {
+              method: 'PATCH',
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify(body),
+            },
+          );
+          if (patchRes && patchRes.status === 400 && ('song_name' in body || 'track_type' in body || 'ai_verified' in body)) {
+            const { song_name: _sn, track_type: _tt, ai_verified: _av, ...basePatch } = body;
+            if (Object.keys(basePatch).length > 0) {
+              patchRes = await supabaseRestFetch(
+                `/rest/v1/songs?video_id=eq.${encodeURIComponent(videoId)}`,
+                {
+                  method: 'PATCH',
+                  headers: { Prefer: 'return=minimal' },
+                  body: JSON.stringify(basePatch),
+                },
+              );
+            }
+          }
+          return Boolean(patchRes && patchRes.ok);
+        }),
+      );
+      updatedExisting += results.filter(Boolean).length;
     }
 
     for (const [inputId, batchId] of inputToBatchCanon.entries()) {

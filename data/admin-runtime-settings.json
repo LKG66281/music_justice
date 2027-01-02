@@ -6,16 +6,16 @@
     "updatedBy": null
   },
   "telemetry": {
-    "cacheHits": 6,
-    "apiFetches": 6,
-    "scraperFetches": 6,
-    "apiErrors": 6,
+    "cacheHits": 7,
+    "apiFetches": 7,
+    "scraperFetches": 7,
+    "apiErrors": 7,
     "totalInserted": 0,
     "totalUpdated": 0,
-    "totalSkippedDuplicates": 6,
+    "totalSkippedDuplicates": 7,
     "saveErrors": 0,
     "lastSource": "scraper_quota_fallback",
-    "lastFetchedAt": "2027-01-02T12:36:59.611Z",
+    "lastFetchedAt": "2027-01-02T12:47:45.574Z",
     "lastQuery": "Believer",
     "lastError": "http_403: keyInvalid",
     "lastSaveStats": {
@@ -27,6 +27,58 @@
       "skippedDisabled": false
     },
     "recentLogs": [
+      {
+        "id": "myef2wfa_pbyv",
+        "timestamp": "2027-01-02T12:47:45.574Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "scraper_quota_fallback",
+        "returnedCount": 1,
+        "quotaReason": "http_403: quotaExceeded",
+        "savedStats": {
+          "attempted": 1,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 0,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myef2wdt_eeo3",
+        "timestamp": "2027-01-02T12:47:45.521Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api_error",
+        "returnedCount": 0,
+        "quotaReason": "http_403: keyInvalid"
+      },
+      {
+        "id": "myef2wdm_ser6",
+        "timestamp": "2027-01-02T12:47:45.514Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "youtube_api",
+        "returnedCount": 2,
+        "quotaReason": null,
+        "savedStats": {
+          "attempted": 2,
+          "inserted": 0,
+          "updatedExisting": 0,
+          "skippedDuplicate": 1,
+          "skippedNonYouTube": 0,
+          "skippedDisabled": false
+        }
+      },
+      {
+        "id": "myef2wcs_f0el",
+        "timestamp": "2027-01-02T12:47:45.484Z",
+        "kind": "search",
+        "query": "Believer",
+        "source": "supabase_cache",
+        "returnedCount": 1,
+        "quotaReason": null
+      },
       {
         "id": "myeep1zv_ca84",
         "timestamp": "2027-01-02T12:36:59.611Z",
@@ -281,56 +333,6 @@
       {
         "id": "myeb58lh_1ojn",
         "timestamp": "2027-01-02T10:57:36.197Z",
-        "kind": "search",
-        "query": "Believer",
-        "source": "youtube_api",
-        "returnedCount": 2,
-        "quotaReason": null,
-        "savedStats": {
-          "attempted": 2,
-          "inserted": 0,
-          "updatedExisting": 0,
-          "skippedDuplicate": 1,
-          "skippedDisabled": false
-        }
-      },
-      {
-        "id": "myeb58l1_7c6i",
-        "timestamp": "2027-01-02T10:57:36.181Z",
-        "kind": "search",
-        "query": "Believer",
-        "source": "supabase_cache",
-        "returnedCount": 1,
-        "quotaReason": null
-      },
-      {
-        "id": "myeahd9y_edbb",
-        "timestamp": "2027-01-02T10:39:02.518Z",
-        "kind": "search",
-        "query": "Believer",
-        "source": "scraper_quota_fallback",
-        "returnedCount": 1,
-        "quotaReason": "http_403",
-        "savedStats": {
-          "attempted": 1,
-          "inserted": 0,
-          "updatedExisting": 0,
-          "skippedDuplicate": 0,
-          "skippedDisabled": false
-        }
-      },
-      {
-        "id": "myeahd9u_2v21",
-        "timestamp": "2027-01-02T10:39:02.514Z",
-        "kind": "search",
-        "query": "Believer",
-        "source": "youtube_api_error",
-        "returnedCount": 0,
-        "quotaReason": "http_403"
-      },
-      {
-        "id": "myeahd9q_4clc",
-        "timestamp": "2027-01-02T10:39:02.510Z",
         "kind": "search",
         "query": "Believer",
         "source": "youtube_api",

@@ -163,12 +163,24 @@ export async function importYouTubeCatalogPlaylist(
   },
   idToken?: string | null
 ): Promise<ImportYouTubePlaylistResponse> {
-  const res = await apiFetch('/api/playlists/import-youtube', {
-    method: 'POST',
-    headers: authHeaders(idToken, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify(input),
-  });
-  return parseJsonOrThrow<ImportYouTubePlaylistResponse>(res, 'Could not import YouTube playlist');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 55_000);
+  try {
+    const res = await apiFetch('/api/playlists/import-youtube', {
+      method: 'POST',
+      headers: authHeaders(idToken, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+    return await parseJsonOrThrow<ImportYouTubePlaylistResponse>(res, 'Could not import YouTube playlist');
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Import timed out after 55 seconds. Try again or verify YOUTUBE_API_KEY / SUPABASE settings.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export async function updateCatalogPlaylistMeta(
@@ -188,11 +200,23 @@ export async function syncCatalogPlaylist(
   id: string,
   idToken?: string | null
 ): Promise<ImportYouTubePlaylistResponse> {
-  const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}/sync`, {
-    method: 'POST',
-    headers: authHeaders(idToken),
-  });
-  return parseJsonOrThrow<ImportYouTubePlaylistResponse>(res, 'Could not sync playlist');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 55_000);
+  try {
+    const res = await apiFetch(`/api/playlists/${encodeURIComponent(id)}/sync`, {
+      method: 'POST',
+      headers: authHeaders(idToken),
+      signal: controller.signal,
+    });
+    return await parseJsonOrThrow<ImportYouTubePlaylistResponse>(res, 'Could not sync playlist');
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Playlist sync timed out after 55 seconds.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export async function deleteCatalogPlaylistById(id: string): Promise<void> {

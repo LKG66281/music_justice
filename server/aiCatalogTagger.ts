@@ -82,6 +82,18 @@ function createGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 function extractText(interaction: unknown): string {
   const obj = interaction as {
     output_text?: string;
@@ -170,32 +182,39 @@ export async function verifyAndTagTracksWithAI(
     };
   }
 
-  const CHUNK_SIZE = 20;
+  const CHUNK_SIZE = 25;
+  const MAX_AI_TRACKS = 50; // Bound latency for huge playlists; remaining tracks fall back cleanly
+  const AI_TIMEOUT_MS = 15_000;
+  const tracksToCheck = tracks.slice(0, MAX_AI_TRACKS);
+  const chunks: AiTrackVerificationInput[][] = [];
+  for (let i = 0; i < tracksToCheck.length; i += CHUNK_SIZE) {
+    chunks.push(tracksToCheck.slice(i, i + CHUNK_SIZE));
+  }
+
   const allResults: AiTrackVerificationResult[] = [];
+  let firstError: string | undefined;
 
-  try {
-    for (let i = 0; i < tracks.length; i += CHUNK_SIZE) {
-      const chunk = tracks.slice(i, i + CHUNK_SIZE);
-      const lines = chunk
-        .map((t, idx) => {
-          const desc = (t.description || '').replace(/\s+/g, ' ').trim().slice(0, 140);
-          return [
-            `${idx + 1}. videoId="${t.videoId}"`,
-            `title="${t.title.replace(/"/g, "'")}"`,
-            `artist="${t.artistName.replace(/"/g, "'")}"`,
-            t.durationSec ? `duration=${t.durationSec}s` : '',
-            desc ? `desc="${desc.replace(/"/g, "'")}"` : '',
-          ]
-            .filter(Boolean)
-            .join(' | ');
-        })
-        .join('\n');
+  const processChunk = async (chunk: AiTrackVerificationInput[]): Promise<AiTrackVerificationResult[]> => {
+    const lines = chunk
+      .map((t, idx) => {
+        const desc = (t.description || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        return [
+          `${idx + 1}. videoId="${t.videoId}"`,
+          `title="${t.title.replace(/"/g, "'")}"`,
+          `artist="${t.artistName.replace(/"/g, "'")}"`,
+          t.durationSec ? `duration=${t.durationSec}s` : '',
+          desc ? `desc="${desc.replace(/"/g, "'")}"` : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
+      })
+      .join('\n');
 
-      const queryRule = options.searchQuery
-        ? `User search query: "${options.searchQuery}". Mark isValidSong=false if a video is NOT a song, OR is clearly an unrelated/wrong song that doesn't reasonably match the query (be tolerant of spelling mistakes, Hinglish transliteration, or remixes of that song).`
-        : 'Mark isValidSong=false ONLY if a video is NOT a music song/track (e.g. tutorial, podcast, news clip, reaction, vlog, comedy skit, movie trailer, shorts/meme). Keep all genuine songs, acoustic versions, slowed/reverb, and remixes.';
+    const queryRule = options.searchQuery
+      ? `User search query: "${options.searchQuery}". Mark isValidSong=false if a video is NOT a song, OR is clearly an unrelated/wrong song that doesn't reasonably match the query (be tolerant of spelling mistakes, Hinglish transliteration, or remixes of that song).`
+      : 'Mark isValidSong=false ONLY if a video is NOT a music song/track (e.g. tutorial, podcast, news clip, reaction, vlog, comedy skit, movie trailer, shorts/meme). Keep all genuine songs, acoustic versions, slowed/reverb, and remixes.';
 
-      const prompt = `${queryRule}
+    const prompt = `${queryRule}
 
 For EVERY video below, output one JSON object inside "items":
 - videoId: exact videoId string
@@ -208,7 +227,8 @@ For EVERY video below, output one JSON object inside "items":
 Videos:
 ${lines}`;
 
-      const interaction = await ai.interactions.create({
+    const interaction = await withTimeout(
+      ai.interactions.create({
         model: 'gemini-helium',
         input: prompt,
         system_instruction:
@@ -219,69 +239,82 @@ ${lines}`;
           mime_type: 'application/json',
           schema: TRACK_VERIFY_SCHEMA,
         },
-      });
+      }),
+      AI_TIMEOUT_MS,
+      'AI track verification',
+    );
 
-      const parsed = safeJsonParse<{
-        items?: Array<{
-          videoId?: string;
-          isValidSong?: boolean;
-          songName?: string;
-          type?: string;
-          tags?: string[];
-          reason?: string;
-        }>;
-      }>(extractText(interaction));
+    const parsed = safeJsonParse<{
+      items?: Array<{
+        videoId?: string;
+        isValidSong?: boolean;
+        songName?: string;
+        type?: string;
+        tags?: string[];
+        reason?: string;
+      }>;
+    }>(extractText(interaction));
 
-      if (!parsed || !Array.isArray(parsed.items)) {
-        return {
-          status: 'error',
-          error: 'AI verification returned malformed JSON.',
-          results: allResults,
-        };
-      }
-
-      const byId = new Map<string, (typeof parsed.items)[number]>();
-      for (const item of parsed.items) {
-        if (item?.videoId) byId.set(String(item.videoId).trim(), item);
-      }
-
-      for (const orig of chunk) {
-        const match = byId.get(orig.videoId);
-        if (!match) continue;
-        const normalizedType: TrackRemixType =
-          String(match.type || '').toLowerCase() === 'remix' ? 'remix' : 'normal';
-        const cleanName = (match.songName || '').trim() || cleanSongNameFallback(orig.title);
-        const cleanTags = Array.isArray(match.tags)
-          ? Array.from(
-              new Set(
-                match.tags
-                  .map((tag) => String(tag).trim().toLowerCase().slice(0, 40))
-                  .filter(Boolean),
-              ),
-            ).slice(0, 6)
-          : [];
-        allResults.push({
-          videoId: orig.videoId,
-          isValidSong: Boolean(match.isValidSong),
-          songName: cleanName.slice(0, 120),
-          type: normalizedType,
-          tags: cleanTags,
-          reason: match.reason ? String(match.reason).slice(0, 120) : undefined,
-        });
-      }
+    if (!parsed || !Array.isArray(parsed.items)) {
+      throw new Error('AI verification returned malformed JSON.');
     }
 
-    return {
-      status: 'verified',
-      results: allResults,
-    };
-  } catch (err) {
+    const byId = new Map<string, (typeof parsed.items)[number]>();
+    for (const item of parsed.items) {
+      if (item?.videoId) byId.set(String(item.videoId).trim(), item);
+    }
+
+    const chunkOut: AiTrackVerificationResult[] = [];
+    for (const orig of chunk) {
+      const match = byId.get(orig.videoId);
+      if (!match) continue;
+      const normalizedType: TrackRemixType =
+        String(match.type || '').toLowerCase() === 'remix' ? 'remix' : 'normal';
+      const cleanName = (match.songName || '').trim() || cleanSongNameFallback(orig.title);
+      const cleanTags = Array.isArray(match.tags)
+        ? Array.from(
+            new Set(
+              match.tags
+                .map((tag) => String(tag).trim().toLowerCase().slice(0, 40))
+                .filter(Boolean),
+            ),
+          ).slice(0, 6)
+        : [];
+      chunkOut.push({
+        videoId: orig.videoId,
+        isValidSong: Boolean(match.isValidSong),
+        songName: cleanName.slice(0, 120),
+        type: normalizedType,
+        tags: cleanTags,
+        reason: match.reason ? String(match.reason).slice(0, 120) : undefined,
+      });
+    }
+    return chunkOut;
+  };
+
+  // Run chunks in parallel (at most 2 chunks for 50 tracks -> max 15s wall time)
+  const settled = await Promise.allSettled(chunks.map((c) => processChunk(c)));
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      allResults.push(...res.value);
+    } else if (!firstError) {
+      firstError = res.reason instanceof Error ? res.reason.message : 'AI verification failed.';
+    }
+  }
+
+  if (allResults.length === 0 && firstError) {
     return {
       status: 'error',
-      error: err instanceof Error ? err.message : 'AI verification failed.',
-      results: allResults,
+      error: firstError,
+      results: [],
     };
   }
+
+  return {
+    status: firstError ? 'error' : 'verified',
+    ...(firstError ? { error: firstError } : {}),
+    results: allResults,
+  };
 }
 
 /**
@@ -349,18 +382,22 @@ Return JSON with:
 - tags: 3 to 7 concise lowercase discovery tags (language, genre, mood, vibe)`;
 
   try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      input: prompt,
-      system_instruction:
-        'You are a music curator classifying playlists with accurate mood, artist focus, and remix status. Respond in JSON only.',
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: PLAYLIST_TAGS_SCHEMA,
-      },
-    });
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        system_instruction:
+          'You are a music curator classifying playlists with accurate mood, artist focus, and remix status. Respond in JSON only.',
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: PLAYLIST_TAGS_SCHEMA,
+        },
+      }),
+      12_000,
+      'AI playlist tagging',
+    );
 
     const parsed = safeJsonParse<{
       mood?: string;

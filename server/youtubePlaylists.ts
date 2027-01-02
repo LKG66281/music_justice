@@ -221,6 +221,79 @@ function splitTitleArtist(rawTitle: string, channel: string): { title: string; a
   return { title: cleanTitle, artist: cleanChannel || 'YouTube Music' };
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 10_000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function readLockupVideoItem(node: unknown): {
+  videoId: string;
+  rawTitle: string;
+  rawChannel: string;
+  durationSec: number | null;
+} | null {
+  const rec = node as {
+    contentId?: string;
+    contentType?: string;
+    metadata?: {
+      lockupMetadataViewModel?: {
+        title?: { content?: string };
+        metadata?: {
+          contentMetadataViewModel?: {
+            metadataRows?: Array<{
+              metadataParts?: Array<{ text?: { content?: string } }>;
+            }>;
+          };
+        };
+      };
+    };
+    contentImage?: {
+      thumbnailViewModel?: {
+        overlays?: Array<{
+          thumbnailBottomOverlayViewModel?: {
+            badges?: Array<{
+              thumbnailBadgeViewModel?: { text?: string };
+            }>;
+          };
+        }>;
+      };
+    };
+  };
+
+  if (rec.contentType && rec.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO') return null;
+  const videoId = (rec.contentId || '').trim();
+  if (!isValidYouTubeVideoId(videoId)) return null;
+  const rawTitle = decodeHtml(rec.metadata?.lockupMetadataViewModel?.title?.content || '');
+  if (!rawTitle || /^\[(deleted|private) video\]$/i.test(rawTitle)) return null;
+  const firstMetaParts =
+    rec.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows?.[0]
+      ?.metadataParts || [];
+  const rawChannel = decodeHtml(firstMetaParts[0]?.text?.content || '');
+
+  let durationSec: number | null = null;
+  for (const overlay of rec.contentImage?.thumbnailViewModel?.overlays || []) {
+    for (const badge of overlay?.thumbnailBottomOverlayViewModel?.badges || []) {
+      const txt = badge?.thumbnailBadgeViewModel?.text;
+      if (txt && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(txt.trim())) {
+        durationSec = parseClockDuration(txt.trim());
+        break;
+      }
+    }
+    if (durationSec) break;
+  }
+
+  return { videoId, rawTitle, rawChannel, durationSec };
+}
+
 /**
  * Scrapes a public YouTube playlist HTML page to extract its title, description,
  * and ALL playlist videos from `ytInitialData` (used strictly on quota exhaustion
@@ -260,41 +333,59 @@ export async function scrapeYouTubePlaylist(
   const meta = (metaNodes[0] as { title?: string; description?: string } | undefined) || {};
   const title = decodeHtml(meta.title || '') || `YouTube Playlist (${youtubePlaylistId.slice(0, 10)})`;
   const description = meta.description ? decodeHtml(meta.description).slice(0, 1000) : null;
-
-  const videoNodes: unknown[] = [];
-  collectObjectsByKey(initialData, 'playlistVideoRenderer', videoNodes, 500);
-
   const seenIds = new Set<string>();
   const items: FetchedYouTubePlaylistItem[] = [];
-  for (const node of videoNodes) {
-    const rec = node as {
-      videoId?: string;
-      title?: unknown;
-      shortBylineText?: unknown;
-      lengthSeconds?: string;
-      lengthText?: unknown;
-      index?: unknown;
-    };
-    const videoId = (rec.videoId || '').trim();
-    if (!isValidYouTubeVideoId(videoId) || seenIds.has(videoId)) continue;
-    const rawTitle = readRunsText(rec.title);
-    if (!rawTitle || /^\[(deleted|private) video\]$/i.test(rawTitle)) continue;
-    const rawChannel = readRunsText(rec.shortBylineText);
-    const { title: parsedTitle, artist } = splitTitleArtist(rawTitle, rawChannel);
-    const durSec = rec.lengthSeconds
-      ? Number(rec.lengthSeconds) || null
-      : parseClockDuration(readRunsText(rec.lengthText));
-    seenIds.add(videoId);
+
+  // 1. Modern YouTube playlist pages use `lockupViewModel` (LOCKUP_CONTENT_TYPE_VIDEO)
+  const lockupNodes: unknown[] = [];
+  collectObjectsByKey(initialData, 'lockupViewModel', lockupNodes, 500);
+  for (const node of lockupNodes) {
+    const parsed = readLockupVideoItem(node);
+    if (!parsed || seenIds.has(parsed.videoId)) continue;
+    const { title: parsedTitle, artist } = splitTitleArtist(parsed.rawTitle, parsed.rawChannel);
+    seenIds.add(parsed.videoId);
     items.push({
-      videoId,
-      title: parsedTitle || rawTitle,
+      videoId: parsed.videoId,
+      title: parsedTitle || parsed.rawTitle,
       artistName: artist,
-      durationSec: durSec && durSec > 0 ? Math.round(durSec) : null,
+      durationSec: parsed.durationSec,
       position: items.length + 1,
     });
   }
 
-  // Fallback for Music/Topic auto-generated playlists using musicResponsiveListItemRenderer or lockup
+  // 2. Classic `playlistVideoRenderer` fallback
+  if (items.length === 0) {
+    const videoNodes: unknown[] = [];
+    collectObjectsByKey(initialData, 'playlistVideoRenderer', videoNodes, 500);
+    for (const node of videoNodes) {
+      const rec = node as {
+        videoId?: string;
+        title?: unknown;
+        shortBylineText?: unknown;
+        lengthSeconds?: string;
+        lengthText?: unknown;
+      };
+      const videoId = (rec.videoId || '').trim();
+      if (!isValidYouTubeVideoId(videoId) || seenIds.has(videoId)) continue;
+      const rawTitle = readRunsText(rec.title);
+      if (!rawTitle || /^\[(deleted|private) video\]$/i.test(rawTitle)) continue;
+      const rawChannel = readRunsText(rec.shortBylineText);
+      const { title: parsedTitle, artist } = splitTitleArtist(rawTitle, rawChannel);
+      const durSec = rec.lengthSeconds
+        ? Number(rec.lengthSeconds) || null
+        : parseClockDuration(readRunsText(rec.lengthText));
+      seenIds.add(videoId);
+      items.push({
+        videoId,
+        title: parsedTitle || rawTitle,
+        artistName: artist,
+        durationSec: durSec && durSec > 0 ? Math.round(durSec) : null,
+        position: items.length + 1,
+      });
+    }
+  }
+
+  // 3. Fallback for Music/Topic auto-generated playlists using `videoRenderer`
   if (items.length === 0) {
     const genericNodes: unknown[] = [];
     collectObjectsByKey(initialData, 'videoRenderer', genericNodes, 250);
@@ -366,7 +457,11 @@ export async function fetchYouTubePlaylistData(
     id: youtubePlaylistId,
     key: apiKey,
   });
-  const plRes = await fetch(`https://www.googleapis.com/youtube/v3/playlists?${plParams.toString()}`);
+  const plRes = await fetchWithTimeout(
+    `https://www.googleapis.com/youtube/v3/playlists?${plParams.toString()}`,
+    {},
+    10_000,
+  );
   await recordYouTubeQuotaUsage('playlists.list', 1);
   quotaUnitsUsed += 1;
 
@@ -412,8 +507,10 @@ export async function fetchYouTubePlaylistData(
     });
     if (pageToken) params.set('pageToken', pageToken);
 
-    const itemsRes = await fetch(
+    const itemsRes = await fetchWithTimeout(
       `https://www.googleapis.com/youtube/v3/playlistItems?${params.toString()}`,
+      {},
+      10_000,
     );
     await recordYouTubeQuotaUsage('playlistItems.list', 1);
     quotaUnitsUsed += 1;
@@ -474,7 +571,11 @@ export async function fetchYouTubePlaylistData(
       id: chunk.join(','),
       key: apiKey,
     });
-    const vRes = await fetch(`https://www.googleapis.com/youtube/v3/videos?${vParams.toString()}`);
+    const vRes = await fetchWithTimeout(
+      `https://www.googleapis.com/youtube/v3/videos?${vParams.toString()}`,
+      {},
+      10_000,
+    );
     await recordYouTubeQuotaUsage('videos.list', 1);
     quotaUnitsUsed += 1;
     if (!vRes.ok) break;
@@ -584,18 +685,40 @@ export async function searchYouTubePlaylistsForQuery(
     const data = extractYtInitialData(html);
     if (!data) return [];
 
-    const nodes: unknown[] = [];
-    collectObjectsByKey(data, 'playlistRenderer', nodes, safeLimit * 3);
     const out: Array<{ youtubePlaylistId: string; title: string }> = [];
     const seen = new Set<string>();
-    for (const n of nodes) {
-      const rec = n as { playlistId?: string; title?: unknown };
-      const pid = (rec.playlistId || '').trim();
-      const title = readRunsText(rec.title);
+
+    // Modern YouTube playlist search results use `lockupViewModel` (LOCKUP_CONTENT_TYPE_PLAYLIST)
+    const lockupNodes: unknown[] = [];
+    collectObjectsByKey(data, 'lockupViewModel', lockupNodes, safeLimit * 4);
+    for (const n of lockupNodes) {
+      const rec = n as {
+        contentId?: string;
+        contentType?: string;
+        metadata?: { lockupMetadataViewModel?: { title?: { content?: string } } };
+      };
+      if (rec.contentType !== 'LOCKUP_CONTENT_TYPE_PLAYLIST') continue;
+      const pid = (rec.contentId || '').trim();
+      const title = decodeHtml(rec.metadata?.lockupMetadataViewModel?.title?.content || '');
       if (!pid || seen.has(pid) || !extractYouTubePlaylistId(pid) || !title) continue;
       seen.add(pid);
       out.push({ youtubePlaylistId: pid, title });
       if (out.length >= safeLimit) break;
+    }
+
+    // Legacy `playlistRenderer` fallback
+    if (out.length < safeLimit) {
+      const nodes: unknown[] = [];
+      collectObjectsByKey(data, 'playlistRenderer', nodes, safeLimit * 3);
+      for (const n of nodes) {
+        const rec = n as { playlistId?: string; title?: unknown };
+        const pid = (rec.playlistId || '').trim();
+        const title = readRunsText(rec.title);
+        if (!pid || seen.has(pid) || !extractYouTubePlaylistId(pid) || !title) continue;
+        seen.add(pid);
+        out.push({ youtubePlaylistId: pid, title });
+        if (out.length >= safeLimit) break;
+      }
     }
     return out;
   } catch {
@@ -773,11 +896,20 @@ async function syncPlaylistJunctionItems(
       song_video_id: vid,
       position: idx + 1,
     }));
-    await supabaseRestFetch('/rest/v1/playlist_items?on_conflict=playlist_id,song_video_id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(rows),
-    });
+    const insertRes = await supabaseRestFetch(
+      '/rest/v1/playlist_items?on_conflict=playlist_id,song_video_id',
+      {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(rows),
+      },
+    );
+    if (!insertRes || !insertRes.ok) {
+      const body = insertRes ? await insertRes.text().catch(() => '') : '';
+      throw new Error(
+        `Failed to link tracks in playlist_items (HTTP ${insertRes?.status || 'network'}): ${body.slice(0, 140)}`,
+      );
+    }
     return;
   }
 
@@ -805,11 +937,20 @@ async function syncPlaylistJunctionItems(
     }));
 
   if (toAdd.length > 0) {
-    await supabaseRestFetch('/rest/v1/playlist_items?on_conflict=playlist_id,song_video_id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
-      body: JSON.stringify(toAdd),
-    });
+    const addRes = await supabaseRestFetch(
+      '/rest/v1/playlist_items?on_conflict=playlist_id,song_video_id',
+      {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+        body: JSON.stringify(toAdd),
+      },
+    );
+    if (!addRes || !addRes.ok) {
+      const body = addRes ? await addRes.text().catch(() => '') : '';
+      throw new Error(
+        `Failed to append tracks to playlist_items (HTTP ${addRes?.status || 'network'}): ${body.slice(0, 140)}`,
+      );
+    }
   }
 }
 
@@ -1002,10 +1143,14 @@ export async function importOrSyncYouTubePlaylist(input: {
     }
   }
 
-  // Load existing song IDs first so videos.list only fetches missing songs
   const fetched = await fetchYouTubePlaylistData(youtubePlaylistId, {
     existingVideoIds: new Set(),
   });
+  if (fetched.items.length === 0) {
+    throw new Error(
+      `No playable videos found in "${fetched.title}". Make sure the playlist is Public or Unlisted (not Private or empty).`,
+    );
+  }
   const existingSongRows = await fetchExistingSongIdSet(fetched.items.map((it) => it.videoId));
 
   // AI-verify & tag tracks that are NOT yet in the DB (or all if unverified)
@@ -1087,11 +1232,20 @@ export async function importOrSyncYouTubePlaylist(input: {
     });
   }
 
+  if (verifiedBatch.length === 0) {
+    throw new Error(
+      `All ${fetched.items.length} video(s) in "${fetched.title}" were skipped as non-music tracks.`,
+    );
+  }
+
   // Deduplicate & insert only genuinely new song rows; resolve canonical video_ids for junction links
   const { stats: saveStats, canonicalByInputVideoId } = await resolveAndSaveYouTubeSongsBatch(
     verifiedBatch,
     input.searchContext || fetched.title,
   );
+  if (saveStats.error) {
+    throw new Error(`Could not save songs to Supabase (${saveStats.error}).`);
+  }
 
   const orderedCanonicalIds = verifiedBatch
     .map((t) => canonicalByInputVideoId.get(t.videoId) || t.videoId)
